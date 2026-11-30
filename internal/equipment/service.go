@@ -1,6 +1,7 @@
 package equipment
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,7 @@ type EquipmentService interface {
 	List(ctx context.Context, projectID, module string, filter ListFilter) ([]Equipment, error)
 	Get(ctx context.Context, projectID, module, id string) (*Equipment, error)
 	Create(ctx context.Context, projectID, module string, input Input, authorID, authorRole string) (*Equipment, error)
-	Update(ctx context.Context, projectID, module, id string, input Input, authorID, authorRole string) (*Equipment, error)
+	Update(ctx context.Context, projectID, module, id string, patch UpdateInput, authorID, authorRole string) (*Equipment, error)
 	Delete(ctx context.Context, projectID, module, id, authorID, authorRole string) error
 }
 
@@ -132,12 +133,16 @@ func (s *Service) Create(ctx context.Context, projectID, module string, input In
 	return toPublic(item), nil
 }
 
-func (s *Service) Update(ctx context.Context, projectID, module, id string, input Input, authorID, authorRole string) (*Equipment, error) {
-	if err := validateInput(projectID, module, &input); err != nil {
-		return nil, err
-	}
+func (s *Service) Update(ctx context.Context, projectID, module, id string, patch UpdateInput, authorID, authorRole string) (*Equipment, error) {
 	current, err := s.findInScope(ctx, projectID, module, id)
 	if err != nil {
+		return nil, err
+	}
+	if patch == (UpdateInput{}) {
+		return toPublic(current), nil
+	}
+	input := mergeUpdate(current, patch)
+	if err := validateInput(projectID, module, &input); err != nil {
 		return nil, err
 	}
 	// An unchanged window stays valid even if the project dates moved since.
@@ -154,12 +159,6 @@ func (s *Service) Update(ctx context.Context, projectID, module, id string, inpu
 	if err := validateUniqueness(docs, id, projectID, module, input); err != nil {
 		return nil, err
 	}
-	if input.Status == "" {
-		input.Status = "ok"
-	}
-	if input.Position == nil {
-		input.Position = current.Position
-	}
 	current.Name, current.Kind, current.QRCode = strings.TrimSpace(input.Name), input.Kind, input.QRCode
 	current.Status, current.Location, current.Zone = input.Status, input.Location, input.Zone
 	current.ResponsiblePerson, current.LastCheck, current.Position = input.ResponsiblePerson, input.LastCheck, input.Position
@@ -171,6 +170,40 @@ func (s *Service) Update(ctx context.Context, projectID, module, id string, inpu
 	}
 	s.log(ctx, audit.ActionMaterialUpdated, authorID, authorRole, current)
 	return toPublic(current), nil
+}
+
+// mergeUpdate applies the patch on top of the stored equipment, so that the
+// result is validated as a whole. A status cannot be cleared: an empty one
+// keeps the stored status.
+func mergeUpdate(current *doc, patch UpdateInput) Input {
+	input := Input{
+		Name:              valueOr(patch.Name, current.Name),
+		Kind:              valueOr(patch.Kind, current.Kind),
+		QRCode:            valueOr(patch.QRCode, current.QRCode),
+		Status:            cmp.Or(valueOr(patch.Status, ""), current.Status, "ok"),
+		Location:          valueOr(patch.Location, current.Location),
+		Zone:              valueOr(patch.Zone, current.Zone),
+		ResponsiblePerson: valueOr(patch.ResponsiblePerson, current.ResponsiblePerson),
+		LastCheck:         current.LastCheck,
+		Position:          current.Position,
+		AvailableFrom:     patch.AvailableFrom,
+		AvailableTo:       patch.AvailableTo,
+		DMXUniverse:       patch.DMXUniverse.or(current.DMXUniverse),
+		DMXAddress:        patch.DMXAddress.or(current.DMXAddress),
+		DMXChannels:       valueOr(patch.DMXChannels, current.DMXChannels),
+		Notes:             valueOr(patch.Notes, current.Notes),
+	}
+	if patch.LastCheck != nil {
+		input.LastCheck = patch.LastCheck
+	}
+	if patch.Position != nil {
+		input.Position = patch.Position
+	}
+	// Removing the DMX address also removes the stored channel count.
+	if input.DMXUniverse == nil && input.DMXAddress == nil && patch.DMXChannels == nil {
+		input.DMXChannels = 0
+	}
+	return input
 }
 
 func (s *Service) Delete(ctx context.Context, projectID, module, id, authorID, authorRole string) error {
