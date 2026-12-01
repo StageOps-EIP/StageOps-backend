@@ -1,6 +1,7 @@
 package equipment
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -97,6 +98,52 @@ type Input struct {
 	DMXAddress        *int       `json:"dmx_address"`
 	DMXChannels       int        `json:"dmx_channels"`
 	Notes             string     `json:"notes"`
+}
+
+// UpdateInput distinguishes omitted fields from explicitly supplied empty values.
+type UpdateInput struct {
+	Name              *string     `json:"name"`
+	Kind              *string     `json:"kind"`
+	QRCode            *string     `json:"qr_code"`
+	Status            *string     `json:"status"`
+	Location          *string     `json:"location"`
+	Zone              *string     `json:"zone"`
+	ResponsiblePerson *string     `json:"responsible_person"`
+	LastCheck         *time.Time  `json:"last_check"`
+	Position          *Position   `json:"position"`
+	AvailableFrom     *string     `json:"available_from"`
+	AvailableTo       *string     `json:"available_to"`
+	DMXUniverse       optionalInt `json:"dmx_universe"`
+	DMXAddress        optionalInt `json:"dmx_address"`
+	DMXChannels       *int        `json:"dmx_channels"`
+	Notes             *string     `json:"notes"`
+}
+
+// optionalInt separates an omitted JSON field (Set is false) from an explicit
+// null (Set is true and Value is nil), which a plain *int cannot do.
+type optionalInt struct {
+	Set   bool
+	Value *int
+}
+
+// UnmarshalJSON is only called when the field is present, including for null.
+func (o *optionalInt) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	return json.Unmarshal(data, &o.Value)
+}
+
+func (o optionalInt) or(fallback *int) *int {
+	if o.Set {
+		return o.Value
+	}
+	return fallback
+}
+
+func valueOr[T any](value *T, fallback T) T {
+	if value != nil {
+		return *value
+	}
+	return fallback
 }
 
 type ValidationError struct{ Message string }

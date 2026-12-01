@@ -33,6 +33,13 @@ Route : `/api/projects/:projectId/equipment/:module` avec `module` ∈ `lighting
 jour-là : la date est dans les dates du projet et dans la fenêtre de disponibilité
 (une borne absente est ouverte). Hors des dates du projet, la liste est vide.
 
+Les champs omis lors d'un `PATCH` conservent leur valeur : `{"status":"hs"}` suffit
+pour déclarer une panne. Une chaîne vide efface `qr_code`, `location`, `zone`,
+`responsible_person`, `notes` et les bornes de disponibilité ; un `status` vide est
+ignoré. Un champ JSON à `null` est traité comme un champ omis, sauf pour retirer
+l'adressage DMX : envoyer `{"dmx_universe":null,"dmx_address":null}`. Le résultat
+complet est ensuite validé, y compris l'unicité du nom et les conflits DMX.
+
 La fenêtre n'est validée contre les dates du projet que lorsqu'elle change : un
 matériel dont la fenêtre est devenue invalide après une modification des dates du
 projet reste modifiable.

@@ -117,8 +117,8 @@ func TestServiceUpdateExcludesCurrentEquipmentFromConflicts(t *testing.T) {
 		Name: "Spot 1", DMXUniverse: &universe, DMXAddress: &address, DMXChannels: 16,
 	}}}
 
-	item, err := NewService(repo, nil, nil).Update(context.Background(), "project::1", "lighting", "equipment::1", Input{
-		Name: "Spot 1", Kind: "fixed", DMXUniverse: &universe, DMXAddress: &address, DMXChannels: 16,
+	item, err := NewService(repo, nil, nil).Update(context.Background(), "project::1", "lighting", "equipment::1", UpdateInput{
+		Name: new("Spot 1"), Kind: new("fixed"), DMXUniverse: optionalInt{Set: true, Value: &universe}, DMXAddress: optionalInt{Set: true, Value: &address}, DMXChannels: new(16),
 	}, "user::1", "lumiere")
 
 	require.NoError(t, err)
@@ -177,8 +177,8 @@ func TestServiceUpdateKeepsPositionWhenOmitted(t *testing.T) {
 		Name: "Spot 1", Kind: "fixed", Status: "ok", Position: &Position{X: 2, Y: 4, Z: 1},
 	}}}
 
-	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "lighting", "equipment::1", Input{
-		Name: "Spot 1", Kind: "fixed", Status: "hs",
+	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "lighting", "equipment::1", UpdateInput{
+		Name: new("Spot 1"), Kind: new("fixed"), Status: new("hs"),
 	}, "user::1", "lumiere")
 
 	require.NoError(t, err)
@@ -312,8 +312,8 @@ func windowedEquipment(from, to string) *repositoryMock {
 func TestServiceUpdateKeepsAvailabilityWhenOmitted(t *testing.T) {
 	repo := windowedEquipment("2027-06-11", "2027-06-12")
 
-	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", Input{
-		Name: "Console FOH", Kind: "console", Status: "to-check",
+	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", UpdateInput{
+		Name: new("Console FOH"), Kind: new("console"), Status: new("to-check"),
 	}, "user::1", "son")
 
 	require.NoError(t, err)
@@ -324,8 +324,8 @@ func TestServiceUpdateKeepsAvailabilityWhenOmitted(t *testing.T) {
 func TestServiceUpdateClearsAvailabilityWithEmptyString(t *testing.T) {
 	repo := windowedEquipment("2027-06-11", "2027-06-12")
 
-	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", Input{
-		Name: "Console FOH", Kind: "console", AvailableTo: day(""),
+	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", UpdateInput{
+		Name: new("Console FOH"), Kind: new("console"), AvailableTo: day(""),
 	}, "user::1", "son")
 
 	require.NoError(t, err)
@@ -337,8 +337,8 @@ func TestServiceUpdateAcceptsUnchangedWindowOutsideProject(t *testing.T) {
 	// The project was shortened after the window was set.
 	repo := windowedEquipment("2027-06-01", "2027-06-20")
 
-	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", Input{
-		Name: "Console FOH", Kind: "console", Position: &Position{X: 3},
+	item, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", UpdateInput{
+		Name: new("Console FOH"), Kind: new("console"), Position: &Position{X: 3},
 		AvailableFrom: day("2027-06-01"), AvailableTo: day("2027-06-20"),
 	}, "user::1", "son")
 
@@ -349,8 +349,8 @@ func TestServiceUpdateAcceptsUnchangedWindowOutsideProject(t *testing.T) {
 func TestServiceUpdateValidatesChangedWindow(t *testing.T) {
 	repo := windowedEquipment("2027-06-11", "2027-06-12")
 
-	_, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", Input{
-		Name: "Console FOH", Kind: "console", AvailableTo: day("2027-06-20"),
+	_, err := NewService(repo, nil, festival).Update(context.Background(), "project::1", "audio", "equipment::1", UpdateInput{
+		Name: new("Console FOH"), Kind: new("console"), AvailableTo: day("2027-06-20"),
 	}, "user::1", "son")
 
 	var validationError *ValidationError
