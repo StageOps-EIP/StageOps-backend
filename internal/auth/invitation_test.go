@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,16 +93,31 @@ func (m *memoryUsers) FindByRole(_ context.Context, role string) (*User, error) 
 	return m.find(func(user User) bool { return user.Role == role })
 }
 
-func (m *memoryUsers) ListByTheatre(_ context.Context, theatreID string, _, _ int) ([]User, error) {
+func (m *memoryUsers) ListByTheatre(_ context.Context, theatreID string, limit, offset int) ([]User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.findErr != nil {
+		return nil, m.findErr
+	}
 	result := []User{}
 	for _, user := range m.users {
 		if user.TheatreID == theatreID {
 			result = append(result, user)
 		}
 	}
-	return result, nil
+	slices.SortFunc(result, func(a, b User) int { return strings.Compare(a.ID, b.ID) })
+	result = result[min(offset, len(result)):]
+	return result[:min(limit, len(result))], nil
+}
+
+// ageInvitation makes the last invitation older than the resend cooldown.
+func (m *memoryUsers) ageInvitation(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user := m.users[id]
+	expiresAt := user.InvitationExpiresAt.Add(-invitationCooldown - time.Second)
+	user.InvitationExpiresAt = &expiresAt
+	m.users[id] = user
 }
 
 func (m *memoryUsers) Create(_ context.Context, user *User) error {
@@ -280,6 +296,9 @@ func TestInvitationCanBeResentAfterMailFailure(t *testing.T) {
 	require.NoError(t, err)
 
 	mails.err = nil
+	_, err = service.ResendInvitation(rgContext("theatre::one"), pending.ID, "user::rg", RoleRG)
+	require.ErrorIs(t, err, ErrInvitationTooSoon)
+	users.ageInvitation(pending.ID)
 	user, err := service.ResendInvitation(rgContext("theatre::one"), pending.ID, "user::rg", RoleRG)
 	require.NoError(t, err)
 	assert.True(t, user.InvitationPending)
@@ -482,6 +501,10 @@ func TestInvitationHandlers(t *testing.T) {
 	resend := "/api/users/" + user.ID + "/invitation"
 	status, _ = sendJSON(t, app, resend, "", RoleSon)
 	assert.Equal(t, 403, status)
+	status, code = sendJSON(t, app, resend, "", RoleRG)
+	assert.Equal(t, 429, status)
+	assert.Equal(t, "RATE_LIMIT_EXCEEDED", code)
+	users.ageInvitation(user.ID)
 	status, _ = sendJSON(t, app, resend, "", RoleRG)
 	assert.Equal(t, 200, status)
 

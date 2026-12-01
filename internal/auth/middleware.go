@@ -94,6 +94,9 @@ func jwtMiddleware(cfg JWTConfig, userReader UserAccessReader, sessionReader Ses
 			if findErr != nil {
 				return respondError(c, fiber.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Vérification des autorisations indisponible.")
 			}
+			if user.DisabledAt != nil {
+				return respondError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "Compte désactivé.")
+			}
 			email = user.Email
 			role = user.Role
 			assignedModules = user.AssignedModules

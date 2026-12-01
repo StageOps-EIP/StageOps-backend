@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -64,6 +65,8 @@ type AuthService interface {
 	AcceptInvitation(ctx context.Context, token, password string) (*TokenPair, error)
 	RequestPasswordReset(ctx context.Context, email string) error
 	ResetPassword(ctx context.Context, token, password string) error
+	SetUserActive(ctx context.Context, targetID string, active bool, authorID, authorRole string) (*UserPublic, error)
+	ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) (*TokenPair, error)
 }
 
 // Service implements AuthService with a UserRepository and a JWT secret.
@@ -83,6 +86,8 @@ type Service struct {
 	invitationMailer    InvitationMailer
 	resetMailer         PasswordResetMailer
 	runAsync            func(func())
+	// rgGuard serializes changes that could leave a theatre without an RG.
+	rgGuard sync.Mutex
 }
 
 // ServiceConfig contains security-sensitive auth configuration.
@@ -341,6 +346,10 @@ func (s *Service) Login(ctx context.Context, email, password string) (*TokenPair
 		s.logAuthEvent(ctx, audit.ActionLoginFailed, user.ID, user.TheatreID, user.ID)
 		return nil, ErrInvalidCredentials
 	}
+	if user.DisabledAt != nil {
+		s.logAuthEvent(ctx, audit.ActionLoginFailed, user.ID, user.TheatreID, user.ID)
+		return nil, ErrAccountDisabled
+	}
 	if user.EmailVerificationRequired && user.EmailVerifiedAt == nil {
 		return nil, ErrEmailNotVerified
 	}
@@ -424,7 +433,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*TokenPair,
 		return nil, ErrInvalidRefresh
 	}
 	user, err := s.repo.FindByID(ctx, session.UserID)
-	if err != nil || user.TheatreID != session.TheatreID {
+	if err != nil || user.TheatreID != session.TheatreID || user.DisabledAt != nil {
 		return nil, ErrInvalidRefresh
 	}
 	rotatedToken, err := newSessionRefreshToken(session.ID)
@@ -522,7 +531,7 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*TokenPair, er
 		return nil, fmt.Errorf("finding email verification: %w", err)
 	}
 	now := time.Now().UTC()
-	if user.VerificationExpiresAt == nil || !now.Before(*user.VerificationExpiresAt) ||
+	if user.DisabledAt != nil || user.VerificationExpiresAt == nil || !now.Before(*user.VerificationExpiresAt) ||
 		!hmac.Equal([]byte(hash), []byte(user.VerificationTokenHash)) {
 		return nil, ErrInvalidVerification
 	}
@@ -553,7 +562,7 @@ func (s *Service) ResendVerification(ctx context.Context, email string) error {
 		}
 		return fmt.Errorf("finding user for verification resend: %w", err)
 	}
-	if !user.EmailVerificationRequired || user.EmailVerifiedAt != nil {
+	if !user.EmailVerificationRequired || user.EmailVerifiedAt != nil || user.DisabledAt != nil {
 		return nil
 	}
 	token, err := newOpaqueToken()
@@ -823,6 +832,8 @@ func (s *Service) UpdateUserRole(ctx context.Context, targetID, newRole, authorI
 		return nil, &ValidationError{Message: fmt.Sprintf("Rôle invalide : %q. Valeurs acceptées : rg, lumiere, son, plateau.", newRole)}
 	}
 
+	s.rgGuard.Lock()
+	defer s.rgGuard.Unlock()
 	user, err := s.repo.FindByID(ctx, targetID)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
@@ -832,6 +843,12 @@ func (s *Service) UpdateUserRole(ctx context.Context, targetID, newRole, authorI
 	}
 	if theatreID, ok := tenant.TheatreID(ctx); !ok || user.TheatreID != theatreID {
 		return nil, ErrForbidden
+	}
+
+	if newRole != RoleRG {
+		if err := s.requireAnotherRG(ctx, user); err != nil {
+			return nil, err
+		}
 	}
 
 	oldRole := user.Role

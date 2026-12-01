@@ -191,6 +191,20 @@ func run() error {
 		LimitReached: rateLimitResponse,
 	})
 
+	// Authenticated limiters count per user: a whole crew may share one IP.
+	perUser := func(max int) fiber.Handler {
+		return limiter.New(limiter.Config{
+			Max:        max,
+			Expiration: time.Minute,
+			KeyGenerator: func(c *fiber.Ctx) string {
+				userID, _ := c.Locals("user_id").(string)
+				return userID
+			},
+			LimitReached: rateLimitResponse,
+		})
+	}
+	invitationLimiter := perUser(20)
+
 	healthClient := couch.New(sharedCouchCfg)
 	ready := readinessHandler(healthClient)
 
@@ -213,6 +227,7 @@ func run() error {
 	authGroup.Post("/forgot-password", loginLimiter, authHandler.ForgotPassword)
 	authGroup.Post("/reset-password", loginLimiter, authHandler.ResetPassword)
 	authGroup.Get("/me", authenticate, authHandler.Me)
+	authGroup.Post("/change-password", authenticate, perUser(5), authHandler.ChangePassword)
 	authGroup.Post("/logout-all", authenticate, authHandler.LogoutAll)
 	authGroup.Get("/devices", authenticate, authHandler.ListDevices)
 	authGroup.Post("/offline-grants", authenticate, authHandler.CreateOfflineGrant)
@@ -220,8 +235,9 @@ func run() error {
 
 	usersGroup := api.Group("/users", authenticate)
 	usersGroup.Get("/", auth.RequireRole(auth.RoleRG), authHandler.ListUsers)
-	usersGroup.Post("/", auth.RequireRole(auth.RoleRG), authHandler.InviteUser)
-	usersGroup.Post("/:id/invitation", auth.RequireRole(auth.RoleRG), authHandler.ResendInvitation)
+	usersGroup.Post("/", auth.RequireRole(auth.RoleRG), invitationLimiter, authHandler.InviteUser)
+	usersGroup.Post("/:id/invitation", auth.RequireRole(auth.RoleRG), invitationLimiter, authHandler.ResendInvitation)
+	usersGroup.Patch("/:id/status", auth.RequireRole(auth.RoleRG), authHandler.SetUserActive)
 	usersGroup.Patch("/:id/role", auth.RequireRole(auth.RoleRG), authHandler.UpdateUserRole)
 	usersGroup.Patch("/:id/modules", auth.RequireRole(auth.RoleRG), authHandler.UpdateUserModules)
 
