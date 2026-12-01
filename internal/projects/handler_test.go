@@ -114,3 +114,14 @@ func withIdentity() fiber.Handler {
 		return c.Next()
 	}
 }
+
+func TestHandlerDeleteReportsProjectNotEmpty(t *testing.T) {
+	service := &serviceMock{deleteFn: func(context.Context, string, string, string) error { return ErrNotEmpty }}
+	app := fiber.New()
+	app.Delete("/projects/:id", NewHandler(service).Delete)
+
+	response, err := app.Test(httptest.NewRequest(fiber.MethodDelete, "/projects/project::1", nil))
+
+	require.NoError(t, err)
+	assert.Equal(t, fiber.StatusConflict, response.StatusCode)
+}

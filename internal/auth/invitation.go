@@ -17,6 +17,7 @@ import (
 
 const (
 	invitationTTL      = 72 * time.Hour
+	invitationCooldown = time.Minute
 	passwordCASRetries = 3
 )
 
@@ -82,6 +83,9 @@ func (s *Service) ResendInvitation(ctx context.Context, targetID, authorID, auth
 	}
 	if !user.invitationPending() {
 		return nil, ErrInvitationNotPending
+	}
+	if invitedRecently(user, time.Now().UTC()) {
+		return nil, ErrInvitationTooSoon
 	}
 	token, err := attachInvitation(user, time.Now().UTC())
 	if err != nil {
@@ -237,14 +241,14 @@ func requireValidPassword(password string) error {
 }
 
 func (u *User) invitationPending() bool {
-	return u.PasswordHash == "" && u.InvitationTokenHash != ""
+	return u.PasswordHash == "" && u.InvitationTokenHash != "" && u.DisabledAt == nil
 }
 
 func toPublicUser(user *User) *UserPublic {
 	return &UserPublic{
 		ID: user.ID, Email: user.Email, TheatreID: user.TheatreID, Role: user.Role,
 		AssignedModules:   append([]string{}, user.AssignedModules...),
-		InvitationPending: user.invitationPending(), CreatedAt: user.CreatedAt,
+		InvitationPending: user.invitationPending(), DisabledAt: user.DisabledAt, CreatedAt: user.CreatedAt,
 	}
 }
 

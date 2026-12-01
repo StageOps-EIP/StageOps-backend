@@ -182,3 +182,19 @@ func TestService_IsActiveDoesNotShareCacheAcrossTheatres(t *testing.T) {
 	assert.False(t, active)
 	repo.AssertExpectations(t)
 }
+
+func TestService_IsActiveDefaultsToActiveWithoutSetting(t *testing.T) {
+	repo := new(mockRepository)
+	repo.On("GetByName", mock.Anything, "son").Return(nil, ErrModuleNotFound).Once()
+	repo.On("GetByName", mock.Anything, "video").Return(nil, ErrModuleNotFound)
+	svc := NewService(repo, NewCache(), nil)
+
+	for range 2 {
+		active, err := svc.IsActive(moduleTestContext(), "son")
+		assert.NoError(t, err)
+		assert.True(t, active)
+	}
+	_, err := svc.IsActive(moduleTestContext(), "video")
+	assert.ErrorIs(t, err, ErrModuleNotFound)
+	repo.AssertNumberOfCalls(t, "GetByName", 2)
+}

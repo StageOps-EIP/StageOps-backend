@@ -56,7 +56,7 @@ func (s *Service) sendPasswordReset(ctx context.Context, email string) error {
 	}
 	now := time.Now().UTC()
 	// A pending invitation is activated through its own link.
-	if user.PasswordHash == "" || resetRequestedRecently(user, now) {
+	if user.PasswordHash == "" || user.DisabledAt != nil || resetRequestedRecently(user, now) {
 		return nil
 	}
 	token, err := newAccountToken(user.ID)
@@ -93,7 +93,7 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) err
 	}
 	now := time.Now().UTC()
 	valid := func(user *User) bool {
-		return user.PasswordHash != "" && tokenMatches(token, user.PasswordResetTokenHash, user.PasswordResetExpiresAt, now)
+		return user.PasswordHash != "" && user.DisabledAt == nil && tokenMatches(token, user.PasswordResetTokenHash, user.PasswordResetExpiresAt, now)
 	}
 	if err := s.revokeSessionsBeforeReset(ctx, userID, valid); err != nil {
 		return err

@@ -337,8 +337,18 @@ func mapServiceError(c *fiber.Ctx, err error) error {
 		return respondError(c, fiber.StatusBadRequest, "INVALID_INVITATION_TOKEN", "Invitation invalide ou expirée.")
 	case errors.Is(err, ErrInvalidPasswordReset):
 		return respondError(c, fiber.StatusBadRequest, "INVALID_RESET_TOKEN", "Lien de réinitialisation invalide ou expiré.")
+	case errors.Is(err, ErrInvalidCurrentPassword):
+		return respondError(c, fiber.StatusBadRequest, "INVALID_CURRENT_PASSWORD", "Le mot de passe actuel est incorrect.")
+	case errors.Is(err, ErrAccountDisabled):
+		return respondError(c, fiber.StatusForbidden, "ACCOUNT_DISABLED", "Ce compte est désactivé. Contactez le régisseur général.")
+	case errors.Is(err, ErrLastRG):
+		return respondError(c, fiber.StatusConflict, "LAST_RG", "Le théâtre doit conserver au moins un régisseur général actif.")
+	case errors.Is(err, ErrSelfDeactivation):
+		return respondError(c, fiber.StatusConflict, "SELF_DEACTIVATION", "Vous ne pouvez pas désactiver votre propre compte.")
+	case errors.Is(err, ErrInvitationTooSoon):
+		return respondError(c, fiber.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "Une invitation vient d'être envoyée. Réessayez dans une minute.")
 	case errors.Is(err, ErrInvitationNotPending):
-		return respondError(c, fiber.StatusConflict, "INVITATION_NOT_PENDING", "Ce compte est déjà activé.")
+		return respondError(c, fiber.StatusConflict, "INVITATION_NOT_PENDING", "Aucune invitation en attente pour ce compte.")
 	case errors.Is(err, ErrEmailUnavailable):
 		log.Printf("auth: request %v: %v", c.Locals("requestid"), err)
 		return respondError(c, fiber.StatusServiceUnavailable, "EMAIL_UNAVAILABLE", "L'envoi d'emails est indisponible.")

@@ -159,13 +159,15 @@ func run() error {
 	})
 	moduleService := modules.NewService(moduleRepo, modules.NewCache(), auditRepo)
 	moduleHandler := modules.NewHandler(moduleService)
-	projectService := projects.NewService(projects.NewCouchDBRepository(sharedCouchCfg), auditRepo)
+	equipmentRepo := equipment.NewRepository(sharedCouchCfg)
+	incidentsRepo := incidents.NewRepository(sharedCouchCfg)
+	projectService := projects.NewService(projects.NewCouchDBRepository(sharedCouchCfg), auditRepo, equipmentRepo, incidentsRepo)
 	projectHandler := projects.NewHandler(projectService)
 
-	equipmentService := equipment.NewService(equipment.NewRepository(sharedCouchCfg), auditRepo, projectService)
+	equipmentService := equipment.NewService(equipmentRepo, auditRepo, projectService)
 	equipmentHandler := equipment.NewHandler(equipmentService)
 	eventsHandler := events.NewHandler(events.NewService(events.NewRepository(sharedCouchCfg), auditRepo))
-	incidentsHandler := incidents.NewHandler(incidents.NewService(incidents.NewRepository(sharedCouchCfg), auditRepo, projectService, equipmentService))
+	incidentsHandler := incidents.NewHandler(incidents.NewService(incidentsRepo, auditRepo, projectService, equipmentService))
 	teamHandler := team.NewHandler(team.NewService(team.NewRepository(sharedCouchCfg), auditRepo))
 
 	rateLimitResponse := func(c *fiber.Ctx) error {
@@ -189,6 +191,20 @@ func run() error {
 		LimitReached: rateLimitResponse,
 	})
 
+	// Authenticated limiters count per user: a whole crew may share one IP.
+	perUser := func(max int) fiber.Handler {
+		return limiter.New(limiter.Config{
+			Max:        max,
+			Expiration: time.Minute,
+			KeyGenerator: func(c *fiber.Ctx) string {
+				userID, _ := c.Locals("user_id").(string)
+				return userID
+			},
+			LimitReached: rateLimitResponse,
+		})
+	}
+	invitationLimiter := perUser(20)
+
 	healthClient := couch.New(sharedCouchCfg)
 	ready := readinessHandler(healthClient)
 
@@ -211,6 +227,7 @@ func run() error {
 	authGroup.Post("/forgot-password", loginLimiter, authHandler.ForgotPassword)
 	authGroup.Post("/reset-password", loginLimiter, authHandler.ResetPassword)
 	authGroup.Get("/me", authenticate, authHandler.Me)
+	authGroup.Post("/change-password", authenticate, perUser(5), authHandler.ChangePassword)
 	authGroup.Post("/logout-all", authenticate, authHandler.LogoutAll)
 	authGroup.Get("/devices", authenticate, authHandler.ListDevices)
 	authGroup.Post("/offline-grants", authenticate, authHandler.CreateOfflineGrant)
@@ -218,8 +235,9 @@ func run() error {
 
 	usersGroup := api.Group("/users", authenticate)
 	usersGroup.Get("/", auth.RequireRole(auth.RoleRG), authHandler.ListUsers)
-	usersGroup.Post("/", auth.RequireRole(auth.RoleRG), authHandler.InviteUser)
-	usersGroup.Post("/:id/invitation", auth.RequireRole(auth.RoleRG), authHandler.ResendInvitation)
+	usersGroup.Post("/", auth.RequireRole(auth.RoleRG), invitationLimiter, authHandler.InviteUser)
+	usersGroup.Post("/:id/invitation", auth.RequireRole(auth.RoleRG), invitationLimiter, authHandler.ResendInvitation)
+	usersGroup.Patch("/:id/status", auth.RequireRole(auth.RoleRG), authHandler.SetUserActive)
 	usersGroup.Patch("/:id/role", auth.RequireRole(auth.RoleRG), authHandler.UpdateUserRole)
 	usersGroup.Patch("/:id/modules", auth.RequireRole(auth.RoleRG), authHandler.UpdateUserModules)
 
@@ -234,7 +252,7 @@ func run() error {
 	projectsGroup.Patch("/:id", auth.RequireRole(auth.RoleRG), projectHandler.Update)
 	projectsGroup.Delete("/:id", auth.RequireRole(auth.RoleRG), projectHandler.Delete)
 
-	equipmentGroup := api.Group("/projects/:projectId/equipment/:module", authenticate, auth.RequireProjectModule("", projectService))
+	equipmentGroup := api.Group("/projects/:projectId/equipment/:module", authenticate, auth.RequireProjectModule("", projectService, moduleService))
 	equipmentGroup.Get("/", equipmentHandler.List)
 	equipmentGroup.Post("/", equipmentHandler.Create)
 	equipmentGroup.Get("/:id", equipmentHandler.Get)
@@ -248,7 +266,7 @@ func run() error {
 	eventsGroup.Patch("/:id", eventsHandler.Update)
 	eventsGroup.Delete("/:id", auth.RequireRole(auth.RoleRG), eventsHandler.Delete)
 
-	incidentsGroup := api.Group("/projects/:projectId/incidents/:module", authenticate, auth.RequireProjectModule("", projectService))
+	incidentsGroup := api.Group("/projects/:projectId/incidents/:module", authenticate, auth.RequireProjectModule("", projectService, moduleService))
 	incidentsGroup.Get("/", incidentsHandler.List)
 	incidentsGroup.Post("/", incidentsHandler.Create)
 	incidentsGroup.Get("/:id", incidentsHandler.Get)

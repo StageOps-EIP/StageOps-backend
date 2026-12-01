@@ -42,10 +42,11 @@ class BusinessFlow(unittest.TestCase):
         self.assertTrue(admin == admin_session["access_token"], "Legacy token differs")
         self.assertTrue(admin_session["refresh_token"])
 
-        technician_session = self.request("POST", "/auth/register", 201, payload={
+        credentials = {
             "email": f"technician-{uuid.uuid4().hex}@example.com",
             "password": f"Test-Technician-42!{uuid.uuid4().hex}",
-        })
+        }
+        technician_session = self.request("POST", "/auth/register", 201, payload=credentials)
         technician = technician_session["access_token"]
         self.assertTrue(technician == technician_session["token"], "Legacy token differs")
         technician_id = self.request("GET", "/auth/me", 200, token=technician)["id"]
@@ -70,6 +71,14 @@ class BusinessFlow(unittest.TestCase):
         )
         self.request("PATCH", f"/users/{technician_id}/modules", 200, token=admin,
                      payload={"assigned_modules": ["lumiere"]})
+
+        # A module switched off for the whole theatre blocks writes, not reads.
+        self.request("PATCH", "/modules/lumiere/toggle", 200, token=admin)
+        blocked = self.request("POST", equipment_path, 403, token=technician,
+                               payload={"name": "Lyre bloquée", "kind": "fixed"})
+        self.assertEqual(blocked["error"]["code"], "MODULE_INACTIVE")
+        self.request("GET", equipment_path, 200, token=technician)
+        self.request("PATCH", "/modules/lumiere/toggle", 200, token=admin)
 
         fixture = {
             "name": "Lyre jardin",
@@ -129,6 +138,16 @@ class BusinessFlow(unittest.TestCase):
         self.assertNotIn("equipment_id", detached)
         self.assertEqual(detached["status"], "resolved")
 
+        # A project is only deleted once its equipment and incidents are gone.
+        refused = self.request("DELETE", project_path, 409, token=admin)
+        self.assertEqual(refused["error"]["code"], "PROJECT_NOT_EMPTY")
+        self.request("DELETE", incident_detail, 204, token=admin)
+        self.request("DELETE", project_path, 409, token=admin)
+        self.request("DELETE", equipment_detail, 204, token=admin)
+        self.request("DELETE", project_path, 204, token=admin)
+        self.request("GET", project_path, 404, token=admin)
+        self.request("POST", equipment_path, 404, token=admin, payload=fixture)
+
         renewed = self.request("POST", "/auth/refresh", 200, payload={
             "refresh_token": technician_session["refresh_token"],
         })
@@ -140,9 +159,40 @@ class BusinessFlow(unittest.TestCase):
             self.request("GET", "/auth/me", 200, token=renewed["access_token"])["id"],
             technician_id,
         )
+        self.check_account_lifecycle(admin, technician_id, credentials, renewed["access_token"])
         self.request("POST", "/auth/logout", 204,
                      payload={"refresh_token": renewed["refresh_token"]})
         self.request("GET", "/auth/me", 401, token=renewed["access_token"])
+
+    def check_account_lifecycle(self, admin, technician_id, credentials, technician):
+        new_password = f"New-Technician-42!{uuid.uuid4().hex}"
+        wrong = self.request("POST", "/auth/change-password", 400, token=technician, payload={
+            "current_password": "Wrong-Password-42!", "new_password": new_password,
+        })
+        self.assertEqual(wrong["error"]["code"], "INVALID_CURRENT_PASSWORD")
+        changed = self.request("POST", "/auth/change-password", 200, token=technician, payload={
+            "current_password": credentials["password"], "new_password": new_password,
+        })
+        self.request("GET", "/auth/me", 401, token=technician)
+        self.request("GET", "/auth/me", 200, token=changed["access_token"])
+
+        status_path = f"/users/{technician_id}/status"
+        self.request("PATCH", status_path, 200, token=admin, payload={"active": False})
+        self.request("GET", "/auth/me", 401, token=changed["access_token"])
+        login = {"email": credentials["email"], "password": new_password}
+        refused = self.request("POST", "/auth/login", 403, payload=login)
+        self.assertEqual(refused["error"]["code"], "ACCOUNT_DISABLED")
+        self.request("PATCH", status_path, 200, token=admin, payload={"active": True})
+        self.request("GET", "/auth/me", 401, token=changed["access_token"])
+        self.request("POST", "/auth/login", 200, payload=login)
+
+        admin_id = self.request("GET", "/auth/me", 200, token=admin)["id"]
+        last = self.request("PATCH", f"/users/{admin_id}/role", 409, token=admin,
+                            payload={"role": "son"})
+        self.assertEqual(last["error"]["code"], "LAST_RG")
+        own = self.request("PATCH", f"/users/{admin_id}/status", 409, token=admin,
+                           payload={"active": False})
+        self.assertEqual(own["error"]["code"], "SELF_DEACTIVATION")
 
 
 if __name__ == "__main__":
