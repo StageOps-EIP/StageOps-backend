@@ -41,6 +41,24 @@ sequenceDiagram
 - Les requêtes JSON d'authentification sont limitées à 16 Kio et refusent les champs inconnus.
 - Les échanges publics sont terminés par Caddy avec TLS 1.3 exclusivement.
 
+## Création de comptes par le régisseur général
+
+1. Le RG appelle `POST /api/users` avec `email`, `role` et, si besoin, `assigned_modules`. Sans ce champ, un technicien reçoit le module de son rôle et un `rg` n'en reçoit aucun.
+2. Le compte est créé dans le théâtre du RG, sans mot de passe, et un lien à usage unique valable 72 heures est envoyé à l'adresse indiquée.
+3. La personne invitée choisit son mot de passe avec `POST /api/auth/accept-invitation` (`token`, `password`). Son email est alors considéré comme vérifié et une première session est ouverte.
+
+Tant que l'invitation n'est pas acceptée, la connexion est refusée et `GET /api/users` renvoie `invitation_pending: true`. `POST /api/users/:id/invitation` envoie un nouveau lien et invalide le précédent. Le RG ne connaît jamais le mot de passe.
+
+| Code | Statut | Cas |
+|---|---|---|
+| `EMAIL_ALREADY_EXISTS` | 409 | un compte utilise déjà cet email |
+| `INVALID_INVITATION_TOKEN` | 400 | lien invalide, expiré ou déjà utilisé |
+| `INVITATION_NOT_PENDING` | 409 | renvoi demandé pour un compte déjà activé |
+| `CONFLICT` | 409 | compte modifié par une autre requête |
+| `EMAIL_UNAVAILABLE` | 503 | envoi non configuré ou en échec |
+
+Si l'envoi échoue après la création, le compte reste en attente : utiliser le renvoi. Sans `AUTH_INVITATION_URL`, aucun compte n'est créé par cette route. L'inscription publique est indépendante et peut rester désactivée. Le lien porte l'identifiant opaque du compte et un secret aléatoire dont seul le hash est stocké.
+
 ## Autorisation hors-ligne
 
 Après une connexion en ligne réussie, un client authentifié peut enregistrer un appareil via `POST /api/auth/offline-grants`. L'API renvoie une autorisation signée Ed25519, valable au maximum sept jours, contenant l'utilisateur, le théâtre, le rôle, les modules et l'appareil.
@@ -58,6 +76,9 @@ L'autorisation offline permet l'ouverture contrôlée de la base PouchDB locale.
 | `POST` | `/api/auth/register` | public si activé | compte en attente de vérification |
 | `POST` | `/api/auth/verify-email` | public, limité | première paire de tokens |
 | `POST` | `/api/auth/resend-verification` | public, limité | réponse générique |
+| `POST` | `/api/auth/accept-invitation` | public, limité | mot de passe choisi et première paire de tokens |
+| `POST` | `/api/users` | RG | compte invité |
+| `POST` | `/api/users/:id/invitation` | RG | nouveau lien d'invitation |
 | `POST` | `/api/auth/login` | public, limité | paire access/refresh |
 | `POST` | `/api/auth/refresh` | refresh token | paire renouvelée |
 | `POST` | `/api/auth/logout` | refresh token | révocation d'une session |

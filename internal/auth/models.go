@@ -16,6 +16,8 @@ type User struct {
 	EmailVerifiedAt           *time.Time `json:"email_verified_at,omitempty"`
 	VerificationTokenHash     string     `json:"verification_token_hash,omitempty"`
 	VerificationExpiresAt     *time.Time `json:"verification_expires_at,omitempty"`
+	InvitationTokenHash       string     `json:"invitation_token_hash,omitempty"`
+	InvitationExpiresAt       *time.Time `json:"invitation_expires_at,omitempty"`
 	FailedAttempts            int        `json:"failed_attempts"`
 	LockedUntil               *time.Time `json:"locked_until,omitempty"`
 	CreatedAt                 time.Time  `json:"created_at"`
@@ -24,12 +26,13 @@ type User struct {
 
 // UserPublic is returned to the client — no sensitive fields.
 type UserPublic struct {
-	ID              string    `json:"id"`
-	Email           string    `json:"email"`
-	TheatreID       string    `json:"theatre_id"`
-	Role            string    `json:"role"`
-	AssignedModules []string  `json:"assigned_modules"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID                string    `json:"id"`
+	Email             string    `json:"email"`
+	TheatreID         string    `json:"theatre_id"`
+	Role              string    `json:"role"`
+	AssignedModules   []string  `json:"assigned_modules"`
+	InvitationPending bool      `json:"invitation_pending,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 // Session stores the server-side state of a refresh-token family.

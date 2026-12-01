@@ -59,6 +59,9 @@ type AuthService interface {
 	ListUsers(ctx context.Context, page UserPage) ([]UserPublic, error)
 	UpdateUserRole(ctx context.Context, targetID, newRole, authorID, authorRole string) (*UserPublic, error)
 	UpdateUserModules(ctx context.Context, targetID string, assignedModules []string, authorID, authorRole string) (*UserPublic, error)
+	InviteUser(ctx context.Context, input InviteInput, authorID, authorRole string) (*UserPublic, error)
+	ResendInvitation(ctx context.Context, targetID, authorID, authorRole string) (*UserPublic, error)
+	AcceptInvitation(ctx context.Context, token, password string) (*TokenPair, error)
 }
 
 // Service implements AuthService with a UserRepository and a JWT secret.
@@ -75,6 +78,7 @@ type Service struct {
 	verificationTTL     time.Duration
 	devices             DeviceRepository
 	offlineSigner       *OfflineSigner
+	invitationMailer    InvitationMailer
 }
 
 // ServiceConfig contains security-sensitive auth configuration.
@@ -89,6 +93,8 @@ type ServiceConfig struct {
 	EmailVerificationTTL     time.Duration
 	DeviceRepository         DeviceRepository
 	OfflineSigner            *OfflineSigner
+	// InvitationMailer may be nil: inviting users is then unavailable.
+	InvitationMailer InvitationMailer
 }
 
 // NewService creates a new Service. auditRepo may be nil to disable audit logging.
@@ -115,6 +121,7 @@ func NewServiceWithConfig(repo UserRepository, auditRepo audit.Repository, cfg S
 		mailer: cfg.Mailer, requireVerification: cfg.RequireEmailVerification,
 		verificationTTL: cfg.EmailVerificationTTL,
 		devices:         cfg.DeviceRepository, offlineSigner: cfg.OfflineSigner,
+		invitationMailer: cfg.InvitationMailer,
 	}
 }
 
@@ -315,6 +322,12 @@ func (s *Service) Login(ctx context.Context, email, password string) (*TokenPair
 	if user.LockedUntil != nil && time.Now().UTC().Before(*user.LockedUntil) {
 		s.logAuthEvent(ctx, audit.ActionLoginFailed, user.ID, user.TheatreID, user.ID)
 		return nil, ErrAccountLocked
+	}
+	if user.PasswordHash == "" {
+		// Pending invitation: there is no password to guess yet.
+		_ = comparePassword(dummyPasswordHash, password)
+		s.logAuthEvent(ctx, audit.ActionLoginFailed, user.ID, user.TheatreID, user.ID)
+		return nil, ErrInvalidCredentials
 	}
 	if !comparePassword(user.PasswordHash, password) {
 		s.recordFailedAttempt(ctx, user)
@@ -791,14 +804,7 @@ func (s *Service) ListUsers(ctx context.Context, page UserPage) ([]UserPublic, e
 	}
 	result := make([]UserPublic, 0, len(users))
 	for _, user := range users {
-		result = append(result, UserPublic{
-			ID:              user.ID,
-			Email:           user.Email,
-			TheatreID:       user.TheatreID,
-			Role:            user.Role,
-			AssignedModules: append([]string{}, user.AssignedModules...),
-			CreatedAt:       user.CreatedAt,
-		})
+		result = append(result, *toPublicUser(&user))
 	}
 	return result, nil
 }
