@@ -118,7 +118,7 @@ flowchart TD
     C -->|oui| D[Théâtre placé dans le contexte]
     D --> F{Rôle rg ou module attribué ?}
     F -->|non| E403[403 FORBIDDEN]
-    F -->|oui| G{Écriture sur un module inactif du projet ?}
+    F -->|oui| G{Écriture sur un module inactif dans le projet ou le théâtre ?}
     G -->|oui| M403[403 MODULE_INACTIVE]
     G -->|non| H[Handler] --> I[Service : règles métier] --> J[Repository : CouchDB]
 ```
@@ -458,11 +458,11 @@ L’accès au matériel et aux incidents dépend des **modules attribués**, pas
 
 - Le RG gère les projets, les rôles, les attributions et la configuration des modules de son théâtre.
 - Pour accéder au matériel ou aux incidents d’un module, un technicien doit avoir ce module attribué. Le RG peut accéder à tous les modules.
-- Les créations, modifications et suppressions de matériel ou d’incidents nécessitent aussi que le module soit actif **dans le projet**, y compris pour le RG. La lecture reste possible pour un utilisateur autorisé lorsque ce module est désactivé.
+- Les créations, modifications et suppressions de matériel ou d’incidents nécessitent aussi que le module soit actif dans le projet et dans le théâtre, y compris pour le RG. La lecture reste possible pour un utilisateur autorisé lorsque ce module est désactivé.
 - Le matériel et les incidents prennent en charge `lighting`, `audio` et `stage`.
 - Le théâtre de la requête provient de l’identité authentifiée. Un client ne choisit pas son théâtre en ajoutant un `theatre_id` dans un payload métier.
 
-Les routes `/api/modules/` enregistrent l’état des modules au niveau du théâtre, mais **aucune route métier ne le vérifie aujourd’hui**. Seule la configuration `modules_config` de chaque projet autorise ou bloque les écritures de matériel et d’incidents.
+Pour écrire du matériel ou des incidents, le module doit être actif **dans le projet** (`modules_config`) **et dans le théâtre** (`/api/modules/`). Un théâtre qui n’a jamais réglé un module l’a actif. La lecture reste toujours possible. Un changement au niveau du théâtre est immédiat sur l’instance qui le traite.
 
 Les fiches gérées par `/api/team/` décrivent les membres d’équipe. La création d’une fiche ne crée pas de compte d’authentification.
 
@@ -508,7 +508,7 @@ Pour `refresh` et `logout`, le corps est `{"refresh_token":"<valeur>"}`. Les rou
 | `GET` | `/api/projects/` | Authentifié ; liste des projets. |
 | `POST` | `/api/projects/` | RG ; création d’un projet. |
 | `GET` | `/api/projects/:id` | Authentifié ; détail d’un projet. |
-| `PATCH`, `DELETE` | `/api/projects/:id` | RG ; modification ou suppression. |
+| `PATCH`, `DELETE` | `/api/projects/:id` | RG ; modification, ou suppression d’un projet sans matériel ni incident. |
 
 ### Matériel et incidents
 
@@ -650,12 +650,13 @@ Les lectures et mises à jour réussies renvoient généralement `200`, les cré
 | `INVALID_CREDENTIALS` | `401` | Email ou mot de passe incorrect |
 | `INVALID_REFRESH_TOKEN` | `401` | Refresh token invalide, expiré ou déjà utilisé |
 | `FORBIDDEN` | `403` | Rôle insuffisant, module non attribué ou autre théâtre |
-| `MODULE_INACTIVE` | `403` | Écriture sur un module désactivé dans le projet |
+| `MODULE_INACTIVE` | `403` | Écriture sur un module désactivé dans le projet ou dans le théâtre |
 | `EMAIL_NOT_VERIFIED` | `403` | Email à confirmer avant connexion |
 | `NOT_FOUND` | `404` | Route ou ressource absente, ou hors du périmètre |
 | `METHOD_NOT_ALLOWED` | `405` | Méthode non autorisée pour cette route |
 | `EMAIL_ALREADY_EXISTS` | `409` | Compte déjà créé avec cet email |
 | `DUPLICATE_NAME` | `409` | Nom de matériel déjà utilisé dans le module |
+| `PROJECT_NOT_EMPTY` | `409` | Suppression d’un projet qui contient encore du matériel ou des incidents |
 | `DMX_CONFLICT` | `409` | Plage DMX déjà occupée |
 | `INVITATION_NOT_PENDING` | `409` | Renvoi demandé pour un compte déjà activé |
 | `CONFLICT` | `409` | Projet, matériel, incident, événement, membre d’équipe ou compte modifié entre-temps ; relire puis réessayer |
@@ -841,7 +842,7 @@ Le workflow [Backend checks](.github/workflows/backend.yml) s’exécute sur les
 - les vulnérabilités atteignables avec `govulncheck` ;
 - la syntaxe des scripts shell et les configurations Compose/Caddy ;
 - la construction des images de production ;
-- le démarrage réel de CouchDB et du backend, puis le [parcours métier](.github/integration/test_business_flow.py) : connexion, droits, projet, matériel, incident et sessions ;
+- le démarrage réel de CouchDB et du backend, puis le [parcours métier](.github/integration/test_business_flow.py) : connexion, droits, modules, projet, matériel, incident et sessions ;
 - la migration des données historiques exécutée deux fois et les tests d’intégration CouchDB ;
 - une sauvegarde, ses droits d’accès, puis la restauration des données d’origine.
 
@@ -918,7 +919,8 @@ La procédure détaillée, les prérequis du VPS et les mécanismes de restaurat
 | `EMAIL_UNAVAILABLE` | Renseigner `AUTH_INVITATION_URL` ou `AUTH_PASSWORD_RESET_URL` et SMTP ; sinon, chercher l’échec d’envoi dans les logs du backend. |
 | Invitation non reçue | Corriger SMTP, puis `POST /api/users/:id/invitation` ; l’identifiant est dans `GET /api/users`. |
 | Aucun email de réinitialisation | Vérifier que le compte est activé, attendre une minute entre deux demandes et consulter les logs : un échec d’envoi n’est pas signalé au client. |
-| `MODULE_INACTIVE` ou `403` sur du matériel | Vérifier à la fois les modules attribués au compte et `modules_config` dans le projet. |
+| `MODULE_INACTIVE` ou `403` sur du matériel | Vérifier les modules attribués au compte, `modules_config` dans le projet et `GET /api/modules/` pour le théâtre. |
+| `PROJECT_NOT_EMPTY` | Supprimer d’abord le matériel et les incidents, en réactivant si besoin les modules désactivés. |
 | `404` sur une ressource existante | Vérifier l’identifiant utilisé et le théâtre du compte connecté. |
 | `401` après une déconnexion ou à expiration | Utiliser les tokens d’une session valide ; un refresh token consommé ne doit pas être réutilisé. |
 | `429` lors des essais d’authentification | Attendre la fin de la fenêtre de limitation ou du verrouillage du compte. |
@@ -931,8 +933,8 @@ La procédure détaillée, les prérequis du VPS et les mécanismes de restaurat
 | Sujet | Comportement actuel |
 | --- | --- |
 | Unicité du nom et conflit DMX | Garantis pour une seule instance de l’API ; plusieurs instances demanderaient un verrou partagé |
-| `/api/modules/` | L’état du théâtre ne bloque aucune opération |
-| Suppression d’un projet | Son matériel et ses incidents ne sont pas supprimés |
+| `/api/modules/` | Réglable seulement pour les modules créés au démarrage dans `DEFAULT_THEATRE_ID` |
+| Suppression d’un projet | Du matériel créé exactement au même moment peut échapper au contrôle ; pas d’archivage |
 | Comptes | Pas de suppression ni de désactivation ; pas de changement de mot de passe une fois connecté |
 
 ### Fonctionnalités non disponibles

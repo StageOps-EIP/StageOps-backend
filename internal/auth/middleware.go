@@ -114,10 +114,10 @@ func jwtMiddleware(cfg JWTConfig, userReader UserAccessReader, sessionReader Ses
 	}
 }
 
-// RequireProjectModule enforces module assignment and project configuration.
-// RG users can access every domain. Other users must have the target module in
-// their JWT. Mutation requests are rejected while the project module is off.
-func RequireProjectModule(moduleName string, checker ProjectModuleChecker) fiber.Handler {
+// RequireProjectModule enforces module assignment and module state. RG users can
+// access every domain. Other users must have the target module assigned. Mutation
+// requests are rejected while the module is off in the project or in the theatre.
+func RequireProjectModule(moduleName string, checker ProjectModuleChecker, theatreModules ModuleChecker) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		targetModule := moduleName
 		if targetModule == "" {
@@ -154,6 +154,13 @@ func RequireProjectModule(moduleName string, checker ProjectModuleChecker) fiber
 		}
 		if !active {
 			return respondError(c, fiber.StatusForbidden, "MODULE_INACTIVE", "Ce module est inactif pour le projet. Modification refusée.")
+		}
+		active, err = theatreModules.IsActive(c.UserContext(), normalizeModuleName(targetModule))
+		if err != nil {
+			return respondError(c, fiber.StatusInternalServerError, "INTERNAL_ERROR", "Impossible de vérifier l'état du module du théâtre.")
+		}
+		if !active {
+			return respondError(c, fiber.StatusForbidden, "MODULE_INACTIVE", "Ce module est désactivé dans le théâtre. Modification refusée.")
 		}
 		return c.Next()
 	}

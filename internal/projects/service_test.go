@@ -277,3 +277,38 @@ func TestErrNotFoundIsRecognizableFromOtherPackages(t *testing.T) {
 	assert.True(t, missing.NotFound())
 	assert.ErrorIs(t, fmt.Errorf("loading: %w", ErrNotFound), ErrNotFound)
 }
+
+type contentStub struct {
+	found bool
+	err   error
+}
+
+func (c contentStub) HasProjectContent(context.Context, string) (bool, error) { return c.found, c.err }
+
+func TestServiceDeleteRequiresEmptyProject(t *testing.T) {
+	failure := errors.New("couchdb down")
+	cases := map[string]struct {
+		contents []ContentChecker
+		want     error
+	}{
+		"empty":           {[]ContentChecker{contentStub{}, contentStub{}}, nil},
+		"first domain":    {[]ContentChecker{contentStub{found: true}, contentStub{}}, ErrNotEmpty},
+		"second domain":   {[]ContentChecker{contentStub{}, contentStub{found: true}}, ErrNotEmpty},
+		"storage failure": {[]ContentChecker{contentStub{err: failure}}, failure},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			deleted, log := false, &auditMock{}
+			repo := &repositoryMock{
+				findFn:   func(context.Context, string) (*Project, error) { return validProject(), nil },
+				deleteFn: func(context.Context, string, string) error { deleted = true; return nil },
+			}
+
+			err := NewService(repo, log, tc.contents...).Delete(context.Background(), "project::1", "user::1", "rg")
+
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.want == nil, deleted)
+			assert.Len(t, log.entries, map[bool]int{true: 1, false: 0}[deleted])
+		})
+	}
+}

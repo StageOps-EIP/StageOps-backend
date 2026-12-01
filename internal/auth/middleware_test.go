@@ -40,7 +40,7 @@ func newProjectModuleApp(role string, assigned []string, active bool) *fiber.App
 		c.Locals("role", role)
 		c.Locals("assigned_modules", assigned)
 		return c.Next()
-	}, RequireProjectModule("lighting", projectModuleCheckerMock{active: active}), func(c *fiber.Ctx) error {
+	}, RequireProjectModule("lighting", projectModuleCheckerMock{active: active}, theatreModules{"lumiere": true}), func(c *fiber.Ctx) error {
 		return c.SendStatus(http.StatusOK)
 	})
 	return app
@@ -491,12 +491,54 @@ func TestRequireProjectModuleMapsCheckerErrors(t *testing.T) {
 			app.Post("/projects/:projectId/:module", func(c *fiber.Ctx) error {
 				c.Locals("role", RoleRG)
 				return c.Next()
-			}, RequireProjectModule("", failingProjectChecker{tc.err}))
+			}, RequireProjectModule("", failingProjectChecker{tc.err}, theatreModules{}))
 
 			response, err := app.Test(httptest.NewRequest(http.MethodPost, "/projects/project::1/"+tc.module, nil))
 
 			assert.NoError(t, err)
 			assert.Equal(t, tc.status, response.StatusCode)
 		})
+	}
+}
+
+// theatreModules maps a module name to its state; an unknown name fails.
+type theatreModules map[string]bool
+
+func (m theatreModules) IsActive(_ context.Context, name string) (bool, error) {
+	active, known := m[name]
+	if !known {
+		return false, errors.New("module state unavailable")
+	}
+	return active, nil
+}
+
+func TestRequireProjectModuleChecksTheatreState(t *testing.T) {
+	states := theatreModules{"lumiere": true, "son": false}
+	cases := []struct {
+		method, role, module string
+		projectActive        bool
+		want                 int
+	}{
+		{http.MethodPost, RoleRG, "lighting", true, http.StatusOK},
+		{http.MethodPatch, RoleRG, "audio", true, http.StatusForbidden},
+		{http.MethodDelete, RoleSon, "audio", true, http.StatusForbidden},
+		{http.MethodGet, RoleSon, "audio", true, http.StatusOK},
+		{http.MethodPost, RoleRG, "lighting", false, http.StatusForbidden},
+		{http.MethodPost, RoleRG, "stage", true, http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		app := fiber.New()
+		app.All("/projects/:projectId/:module", func(c *fiber.Ctx) error {
+			c.Locals("role", tc.role)
+			c.Locals("assigned_modules", []string{tc.role})
+			return c.Next()
+		}, RequireProjectModule("", projectModuleCheckerMock{active: tc.projectActive}, states), func(c *fiber.Ctx) error {
+			return c.SendStatus(http.StatusOK)
+		})
+
+		response, err := app.Test(httptest.NewRequest(tc.method, "/projects/project::1/"+tc.module, nil))
+
+		assert.NoError(t, err)
+		assert.Equal(t, tc.want, response.StatusCode, "%s %s as %s", tc.method, tc.module, tc.role)
 	}
 }

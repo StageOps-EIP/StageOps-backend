@@ -74,6 +74,9 @@ func mapError(c *fiber.Ctx, err error) error {
 	if errors.Is(err, ErrNotFound) {
 		return respondError(c, fiber.StatusNotFound, "NOT_FOUND", "Projet introuvable.")
 	}
+	if errors.Is(err, ErrNotEmpty) {
+		return respondError(c, fiber.StatusConflict, "PROJECT_NOT_EMPTY", "Le projet contient encore du matériel ou des incidents.")
+	}
 	if errors.Is(err, ErrConflict) {
 		return respondError(c, fiber.StatusConflict, "CONFLICT", "Le projet a été modifié par une autre requête.")
 	}

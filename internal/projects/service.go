@@ -28,15 +28,22 @@ type ProjectService interface {
 	IsModuleActive(ctx context.Context, projectID, moduleName string) (bool, error)
 }
 
+// ContentChecker tells whether a project still holds documents of a domain.
+type ContentChecker interface {
+	HasProjectContent(ctx context.Context, projectID string) (bool, error)
+}
+
 // Service implements project lifecycle rules.
 type Service struct {
 	repo      Repository
 	auditRepo audit.Repository
+	contents  []ContentChecker
 }
 
-// NewService creates a project service.
-func NewService(repo Repository, auditRepo audit.Repository) *Service {
-	return &Service{repo: repo, auditRepo: auditRepo}
+// NewService creates a project service. A project is only deleted when every
+// content checker reports it empty.
+func NewService(repo Repository, auditRepo audit.Repository, contents ...ContentChecker) *Service {
+	return &Service{repo: repo, auditRepo: auditRepo, contents: contents}
 }
 
 func (s *Service) List(ctx context.Context) ([]PublicProject, error) {
@@ -113,6 +120,15 @@ func (s *Service) Delete(ctx context.Context, id, authorID, authorRole string) e
 	project, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
+	}
+	for _, content := range s.contents {
+		found, err := content.HasProjectContent(ctx, project.ID)
+		if err != nil {
+			return fmt.Errorf("checking project content: %w", err)
+		}
+		if found {
+			return ErrNotEmpty
+		}
 	}
 	if err := s.repo.Delete(ctx, project.ID, project.Rev); err != nil {
 		return err
