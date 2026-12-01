@@ -102,19 +102,31 @@ func run() error {
 	}
 	requireEmailVerification := envBool("AUTH_REQUIRE_EMAIL_VERIFICATION", true)
 	var verificationMailer auth.VerificationMailer
-	if requireEmailVerification {
+	var invitationMailer auth.InvitationMailer
+	invitationURL := os.Getenv("AUTH_INVITATION_URL")
+	if requireEmailVerification || invitationURL != "" {
 		smtpPort, err := strconv.Atoi(mustEnv("SMTP_PORT"))
 		if err != nil || smtpPort <= 0 {
 			return fmt.Errorf("SMTP_PORT must be a positive integer")
 		}
-		verificationMailer, err = auth.NewSMTPMailer(auth.SMTPConfig{
+		verificationURL := os.Getenv("AUTH_VERIFICATION_URL")
+		if requireEmailVerification {
+			verificationURL = mustEnv("AUTH_VERIFICATION_URL")
+		}
+		mailer, err := auth.NewSMTPMailer(auth.SMTPConfig{
 			Host: mustEnv("SMTP_HOST"), Port: smtpPort,
 			Username: os.Getenv("SMTP_USERNAME"), Password: os.Getenv("SMTP_PASSWORD"),
-			From: mustEnv("SMTP_FROM"), VerificationURL: mustEnv("AUTH_VERIFICATION_URL"),
+			From: mustEnv("SMTP_FROM"), VerificationURL: verificationURL, InvitationURL: invitationURL,
 			ImplicitTLS: envBool("SMTP_IMPLICIT_TLS", false),
 		})
 		if err != nil {
-			return fmt.Errorf("configuring verification email: %w", err)
+			return fmt.Errorf("configuring email delivery: %w", err)
+		}
+		if requireEmailVerification {
+			verificationMailer = mailer
+		}
+		if invitationURL != "" {
+			invitationMailer = mailer
 		}
 	}
 	authService := auth.NewServiceWithConfig(authRepo, authAuditRepo, auth.ServiceConfig{
@@ -124,6 +136,7 @@ func run() error {
 		Mailer: verificationMailer, RequireEmailVerification: requireEmailVerification,
 		EmailVerificationTTL: 24 * time.Hour,
 		DeviceRepository:     deviceRepo, OfflineSigner: offlineSigner,
+		InvitationMailer: invitationMailer,
 	})
 	if err := bootstrapAdminFromEnv(authService); err != nil {
 		return err
@@ -188,6 +201,7 @@ func run() error {
 	authGroup.Post("/logout", authHandler.Logout)
 	authGroup.Post("/verify-email", loginLimiter, authHandler.VerifyEmail)
 	authGroup.Post("/resend-verification", loginLimiter, authHandler.ResendVerification)
+	authGroup.Post("/accept-invitation", loginLimiter, authHandler.AcceptInvitation)
 	authGroup.Get("/me", authenticate, authHandler.Me)
 	authGroup.Post("/logout-all", authenticate, authHandler.LogoutAll)
 	authGroup.Get("/devices", authenticate, authHandler.ListDevices)
@@ -196,6 +210,8 @@ func run() error {
 
 	usersGroup := api.Group("/users", authenticate)
 	usersGroup.Get("/", auth.RequireRole(auth.RoleRG), authHandler.ListUsers)
+	usersGroup.Post("/", auth.RequireRole(auth.RoleRG), authHandler.InviteUser)
+	usersGroup.Post("/:id/invitation", auth.RequireRole(auth.RoleRG), authHandler.ResendInvitation)
 	usersGroup.Patch("/:id/role", auth.RequireRole(auth.RoleRG), authHandler.UpdateUserRole)
 	usersGroup.Patch("/:id/modules", auth.RequireRole(auth.RoleRG), authHandler.UpdateUserModules)
 

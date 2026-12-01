@@ -21,7 +21,8 @@ type VerificationMailer interface {
 	SendVerification(ctx context.Context, to, token string) error
 }
 
-// SMTPConfig contains the SMTP connection and public verification URL.
+// SMTPConfig contains the SMTP connection and the public pages linked in emails.
+// A page left empty disables the matching email.
 type SMTPConfig struct {
 	Host            string
 	Port            int
@@ -29,6 +30,7 @@ type SMTPConfig struct {
 	Password        string
 	From            string
 	VerificationURL string
+	InvitationURL   string
 	ImplicitTLS     bool
 	Timeout         time.Duration
 }
@@ -40,7 +42,7 @@ type SMTPMailer struct {
 
 // NewSMTPMailer validates SMTP configuration and creates a mailer.
 func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
-	if cfg.Host == "" || cfg.Port <= 0 || cfg.From == "" || cfg.VerificationURL == "" {
+	if cfg.Host == "" || cfg.Port <= 0 || cfg.From == "" || (cfg.VerificationURL == "" && cfg.InvitationURL == "") {
 		return nil, fmt.Errorf("incomplete SMTP configuration")
 	}
 	if strings.ContainsAny(cfg.Host+cfg.From+cfg.Username, "\r\n") {
@@ -50,9 +52,10 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 	if err != nil || fromAddress.Address != cfg.From {
 		return nil, fmt.Errorf("SMTP sender must be a plain email address")
 	}
-	verificationURL, err := url.Parse(cfg.VerificationURL)
-	if err != nil || verificationURL.Scheme != "https" || verificationURL.Host == "" {
-		return nil, fmt.Errorf("verification URL must be an absolute HTTPS URL")
+	for name, page := range map[string]string{"verification": cfg.VerificationURL, "invitation": cfg.InvitationURL} {
+		if err := validatePageURL(name, page); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = defaultSMTPTimeout
@@ -60,19 +63,46 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 	return &SMTPMailer{cfg: cfg}, nil
 }
 
+func validatePageURL(name, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	page, err := url.Parse(raw)
+	if err != nil || page.Scheme != "https" || page.Host == "" {
+		return fmt.Errorf("%s URL must be an absolute HTTPS URL", name)
+	}
+	return nil
+}
+
 // SendVerification sends a minimal plain-text message without logging secrets.
 func (m *SMTPMailer) SendVerification(ctx context.Context, to, token string) error {
-	verificationURL, err := url.Parse(m.cfg.VerificationURL)
-	if err != nil {
-		return fmt.Errorf("parsing verification URL: %w", err)
+	return m.sendLink(ctx, to, token, m.cfg.VerificationURL,
+		"Confirmez votre compte StageOps", "Confirmez votre adresse email StageOps :")
+}
+
+// SendInvitation sends the link used to choose a first password.
+func (m *SMTPMailer) SendInvitation(ctx context.Context, to, token string) error {
+	return m.sendLink(ctx, to, token, m.cfg.InvitationURL,
+		"Votre invitation StageOps", "Un compte StageOps a été créé pour vous. Choisissez votre mot de passe :")
+}
+
+// sendLink puts the token in the URL fragment so that it never reaches the logs
+// of the server hosting the page.
+func (m *SMTPMailer) sendLink(ctx context.Context, to, token, page, subject, intro string) error {
+	if page == "" {
+		return fmt.Errorf("no page configured for this email")
 	}
-	verificationURL.Fragment = "token=" + url.QueryEscape(token)
-	body := "Confirmez votre adresse email StageOps :\r\n\r\n" + verificationURL.String() +
-		"\r\n\r\nCe lien est temporaire. Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.\r\n"
+	link, err := url.Parse(page)
+	if err != nil {
+		return fmt.Errorf("parsing page URL: %w", err)
+	}
+	link.Fragment = "token=" + url.QueryEscape(token)
+	body := intro + "\r\n\r\n" + link.String() +
+		"\r\n\r\nCe lien est temporaire. Si vous n'êtes pas concerné par cette demande, ignorez cet email.\r\n"
 	message := strings.Join([]string{
 		"From: " + m.cfg.From,
 		"To: " + to,
-		"Subject: Confirmez votre compte StageOps",
+		"Subject: " + subject,
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=UTF-8",
 		"",

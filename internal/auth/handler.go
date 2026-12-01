@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"strconv"
 
 	"github.com/gofiber/fiber/v2"
@@ -332,6 +333,15 @@ func mapServiceError(c *fiber.Ctx, err error) error {
 		return respondError(c, fiber.StatusForbidden, "EMAIL_NOT_VERIFIED", "Confirmez votre adresse email avant de vous connecter.")
 	case errors.Is(err, ErrInvalidVerification):
 		return respondError(c, fiber.StatusBadRequest, "INVALID_VERIFICATION_TOKEN", "Lien de vérification invalide ou expiré.")
+	case errors.Is(err, ErrInvalidInvitation):
+		return respondError(c, fiber.StatusBadRequest, "INVALID_INVITATION_TOKEN", "Invitation invalide ou expirée.")
+	case errors.Is(err, ErrInvitationNotPending):
+		return respondError(c, fiber.StatusConflict, "INVITATION_NOT_PENDING", "Ce compte est déjà activé.")
+	case errors.Is(err, ErrEmailUnavailable):
+		log.Printf("auth: request %v: %v", c.Locals("requestid"), err)
+		return respondError(c, fiber.StatusServiceUnavailable, "EMAIL_UNAVAILABLE", "L'envoi d'emails est indisponible.")
+	case errors.Is(err, ErrUserConflict):
+		return respondError(c, fiber.StatusConflict, "CONFLICT", "Le compte a été modifié par une autre requête.")
 	case errors.Is(err, ErrUserNotFound):
 		return respondError(c, fiber.StatusNotFound, "NOT_FOUND", "Utilisateur non trouvé.")
 	case errors.Is(err, ErrDeviceNotFound):
