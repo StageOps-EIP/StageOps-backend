@@ -2,11 +2,23 @@
 
 [![Backend checks](https://github.com/StageOps-EIP/StageOps-backend/actions/workflows/backend.yml/badge.svg)](https://github.com/StageOps-EIP/StageOps-backend/actions/workflows/backend.yml)
 
+![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
+![Fiber v2](https://img.shields.io/badge/Fiber-v2-00ACD7)
+![CouchDB 3.5](https://img.shields.io/badge/CouchDB-3.5-E42528?logo=apachecouchdb&logoColor=white)
+
 **L’API de StageOps pour organiser les opérations techniques d’un théâtre.**
 
 Ce service centralise les projets scéniques, le matériel, les incidents, les événements et les équipes. Il gère également les comptes utilisateurs, les droits d’accès et les sessions des applications clientes web et mobile.
 
 Le backend est développé en **Go avec Fiber** et utilise **CouchDB** pour la persistance. Les données sont rattachées à un théâtre et les opérations sensibles sont contrôlées côté serveur.
+
+| Je veux… | Aller à |
+| --- | --- |
+| Lancer l’API sur mon poste | [Démarrage local](#démarrage-local) |
+| Intégrer l’API dans le Web ou le Mobile | [Premiers appels](#premiers-appels-api), [Routes](#référence-des-routes), [Corps des requêtes](#corps-des-requêtes), [Erreurs](#réponses-et-erreurs) |
+| Comprendre qui a le droit de faire quoi | [Rôles, modules et isolation](#rôles-modules-et-isolation-des-données) |
+| Déployer ou exploiter l’API | [Déploiement et exploitation](#déploiement-et-exploitation) |
+| Savoir ce qui n’est pas encore disponible | [Limites connues](#limites-connues-et-travaux-restants) |
 
 ## Sommaire
 
@@ -16,11 +28,16 @@ Le backend est développé en **Go avec Fiber** et utilise **CouchDB** pour la p
 - [Premiers appels API](#premiers-appels-api)
 - [Rôles, modules et isolation des données](#rôles-modules-et-isolation-des-données)
 - [Référence des routes](#référence-des-routes)
+- [Corps des requêtes](#corps-des-requêtes)
+- [Réponses et erreurs](#réponses-et-erreurs)
 - [Authentification et fonctionnement hors ligne](#authentification-et-fonctionnement-hors-ligne)
+- [Sécurité](#sécurité)
+- [Audit](#audit)
 - [Configuration](#configuration)
 - [Tests et intégration continue](#tests-et-intégration-continue)
 - [Déploiement et exploitation](#déploiement-et-exploitation)
 - [Dépannage](#dépannage)
+- [Limites connues et travaux restants](#limites-connues-et-travaux-restants)
 - [Documentation et contribution](#documentation-et-contribution)
 - [Statut du projet](#statut-du-projet)
 
@@ -28,11 +45,11 @@ Le backend est développé en **Go avec Fiber** et utilise **CouchDB** pour la p
 
 | Domaine | Fonctionnalités disponibles |
 | --- | --- |
-| Comptes et sessions | Inscription, vérification d’email, connexion, renouvellement des tokens, déconnexion et révocation des sessions. |
+| Comptes et sessions | Invitation par le régisseur général, inscription facultative, vérification d’email, connexion, mot de passe oublié, renouvellement des tokens et révocation des sessions. |
 | Autorisations | Rôles techniques, attribution de plusieurs modules et contrôle des opérations selon la configuration du projet. |
 | Projets | Création, consultation, modification et suppression ; lieu, dates et activation des modules lumière, son et plateau. |
-| Matériel | Inventaire par projet et module, état du matériel, positions 3D, adressage DMX et détection des chevauchements de canaux. |
-| Incidents | Suivi par projet pour la lumière et le son, gravité, statut, matériel associé et informations de résolution. |
+| Matériel | Inventaire par projet et module, état, positions 3D, période de disponibilité, adressage DMX et détection des chevauchements de canaux. |
+| Incidents | Suivi par projet pour la lumière et le son, gravité, statut, jour d’exploitation, matériel associé et mise à jour automatique de son état. |
 | Événements et équipes | Gestion des événements opérationnels et des fiches des membres d’équipe. |
 | Isolation par théâtre | Utilisateurs, sessions et données métier rattachés à un `theatre_id` ; requêtes et cache des modules séparés par théâtre. |
 | Appareils et hors ligne | Enregistrement et révocation des appareils, autorisations locales signées Ed25519 et publication des clés publiques. |
@@ -44,12 +61,12 @@ Le backend est développé en **Go avec Fiber** et utilise **CouchDB** pour la p
 
 | Élément | Choix du dépôt |
 | --- | --- |
-| Langage | Go 1.27 ; image de compilation Docker épinglée sur Go 1.27.2. |
+| Langage | Go 1.27 ; image de compilation Docker épinglée sur Go 1.27.3. |
 | Serveur HTTP | Fiber v2. |
 | Base de données | CouchDB, interrogé via son API HTTP ; image de base `couchdb:3.5.2.1`. |
 | Authentification | JWT HS256, mots de passe hachés avec bcrypt et refresh tokens persistants. |
 | Autorisations hors ligne | Signatures Ed25519 et clés publiques au format JWKS. |
-| Vérification des emails | SMTP avec STARTTLS ou TLS implicite. |
+| Emails (vérification, invitation, mot de passe) | SMTP avec STARTTLS ou TLS implicite. |
 | Production | Docker Compose, reverse proxy Caddy et HTTPS avec TLS 1.3. |
 | Qualité | Tests Go, détecteur de courses, `go vet`, `govulncheck` et GitHub Actions. |
 
@@ -61,7 +78,7 @@ flowchart LR
     Caddy -->|HTTP privé| API[API Go Fiber]
     API --> AuthDB[(CouchDB : identités et sessions)]
     API --> DataDB[(CouchDB : données métier)]
-    API -->|Vérification des emails| SMTP[Serveur SMTP]
+    API -->|Emails de compte| SMTP[Serveur SMTP]
 ```
 
 Les deux bases CouchDB résident sur la même instance serveur, dans un volume persistant. CouchDB reste sur un réseau Docker privé en production.
@@ -89,13 +106,45 @@ docs/                Guides et décisions d’architecture
 
 Les domaines métier suivent le découpage **handler → service → repository** : le handler traite la requête HTTP, le service applique les règles métier et le repository accède à CouchDB.
 
+### Parcours d’une requête métier
+
+Exemple pour le matériel et les incidents :
+
+```mermaid
+flowchart TD
+    A[Requête HTTP] --> B[Identifiant de requête, log, en-têtes de sécurité, CORS]
+    B --> C{JWT valide, session et utilisateur connus ?}
+    C -->|non| E401[401 UNAUTHORIZED]
+    C -->|oui| D[Théâtre placé dans le contexte]
+    D --> F{Rôle rg ou module attribué ?}
+    F -->|non| E403[403 FORBIDDEN]
+    F -->|oui| G{Écriture sur un module inactif du projet ?}
+    G -->|oui| M403[403 MODULE_INACTIVE]
+    G -->|non| H[Handler] --> I[Service : règles métier] --> J[Repository : CouchDB]
+```
+
+### Stockage CouchDB
+
+Les données sont réparties entre deux bases :
+
+| Base | Documents | Préfixe d’identifiant |
+| --- | --- | --- |
+| `COUCHDB_AUTH_DB` | Utilisateurs, sessions, appareils, audits de comptes | `user::`, `session::`, `device::`, `audit::` |
+| `COUCHDB_DB` | Projets, matériel, incidents, événements, équipe, modules, audits métier | `project::`, `equipment::`, `incident::`, `event::`, `member::`, `module::`, `audit::` |
+
+- L’identifiant d’un utilisateur est un HMAC de son email ; celui d’un module est `module::<théâtre>::<nom>`. Les autres utilisent un UUID.
+- Chaque document porte `type` et `theatre_id`. L’API expose `id` et ne renvoie jamais `_id` ni `_rev`.
+- Les vues (`_design`) et les bases sont créées ou mises à jour par [`entrypoint.sh`](entrypoint.sh) au démarrage du conteneur.
+- Les champs métier du projet, du matériel et des incidents sont décrits dans [`docs/domain-model.md`](docs/domain-model.md).
+
 ## Démarrage local
 
 ### Prérequis
 
 - Git et Docker avec le plugin `docker compose`.
 - Un terminal Bash ou compatible, par exemple sous Linux, macOS ou WSL.
-- OpenSSL pour générer les secrets et `curl` pour essayer l’API.
+- OpenSSL pour générer les secrets, `curl` et `jq` pour essayer l’API.
+- Sous Windows : exécuter les commandes dans WSL ou Git Bash.
 - Pour développer hors du conteneur : Go 1.27 ou compatible avec la directive de [go.mod](go.mod).
 
 Les commandes suivantes s’exécutent à la racine du dépôt. La configuration locale utilise le port **3000** pour l’API et **5984** pour CouchDB, tous deux accessibles uniquement depuis la machine hôte.
@@ -212,7 +261,7 @@ Dans ce mode, `COUCHDB_URL` doit pointer vers `http://localhost:5984`, comme dan
 
 ## Premiers appels API
 
-Les exemples supposent une API locale sur le port 3000 et le compte RG configuré ci-dessus. Adapter le mot de passe à celui choisi dans `.env`.
+Les exemples supposent une API locale sur le port 3000 et le compte RG configuré ci-dessus. Adapter le mot de passe à celui choisi dans `.env`. Ils se suivent : chaque étape réutilise les variables de la précédente.
 
 ### Se connecter
 
@@ -225,10 +274,28 @@ curl --fail-with-body --silent --show-error \
   --data '{"email":"admin@example.com","password":"Change-This-Dev-Password-42!"}'
 ```
 
-La réponse contient un `access_token`, un `refresh_token`, le type `Bearer` et la durée de validité de l’access token en secondes (`expires_in`). Copier l’access token pour les appels suivants :
+La réponse a cette forme (`expires_in` est en secondes) :
+
+```json
+{
+  "access_token": "<jwt>",
+  "refresh_token": "session::<uuid>.<aléatoire>",
+  "token_type": "Bearer",
+  "expires_in": 900,
+  "token": "<jwt>"
+}
+```
+
+`token` est un alias temporaire de `access_token`, présent à la connexion et à l’inscription pour les anciens clients : utiliser `access_token`.
+
+Conserver l’access token pour les appels suivants :
 
 ```bash
-ACCESS_TOKEN='<valeur du champ access_token>'
+ACCESS_TOKEN=$(curl --fail-with-body --silent --show-error \
+  --request POST "$API_URL/api/auth/login" \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"admin@example.com","password":"Change-This-Dev-Password-42!"}' \
+  | jq -r .access_token)
 
 curl --fail-with-body --silent --show-error \
   "$API_URL/api/auth/me" \
@@ -238,24 +305,22 @@ curl --fail-with-body --silent --show-error \
 ### Créer un projet
 
 ```bash
-curl --fail-with-body --silent --show-error \
+PROJECT_ID=$(curl --fail-with-body --silent --show-error \
   --request POST "$API_URL/api/projects/" \
   --header "Authorization: Bearer $ACCESS_TOKEN" \
   --header 'Content-Type: application/json' \
   --data '{
     "name": "Festival StageOps",
     "venue": "Grande salle",
-    "start_date": "2026-11-02",
-    "end_date": "2026-11-08",
+    "start_date": "2027-06-10",
+    "end_date": "2027-06-14",
     "modules_config": {"lighting": true, "audio": true, "stage": true}
-  }'
+  }' | jq -r .id)
 ```
 
-Les dates des projets utilisent le format `YYYY-MM-DD`. Copier le champ `id` de la réponse pour retrouver le projet ou lui rattacher du matériel :
+Les dates des projets utilisent le format `YYYY-MM-DD`. Relire le projet créé :
 
 ```bash
-PROJECT_ID='<valeur du champ id>'
-
 curl --fail-with-body --silent --show-error \
   "$API_URL/api/projects/$PROJECT_ID" \
   --header "Authorization: Bearer $ACCESS_TOKEN"
@@ -264,7 +329,7 @@ curl --fail-with-body --silent --show-error \
 ### Ajouter un équipement lumière
 
 ```bash
-curl --fail-with-body --silent --show-error \
+EQUIPMENT_ID=$(curl --fail-with-body --silent --show-error \
   --request POST "$API_URL/api/projects/$PROJECT_ID/equipment/lighting/" \
   --header "Authorization: Bearer $ACCESS_TOKEN" \
   --header 'Content-Type: application/json' \
@@ -275,7 +340,7 @@ curl --fail-with-body --silent --show-error \
     "dmx_address": 100,
     "dmx_channels": 16,
     "position": {"x": 2.5, "y": 4, "z": 1}
-  }'
+  }' | jq -r .id)
 ```
 
 Cet équipement occupe les adresses **100 à 115** de l’univers 1. Une plage chevauchante dans le même projet et module est refusée avec `409 DMX_CONFLICT`. Une plage doit rester comprise entre 1 et 512 ; l’adressage DMX est réservé au module `lighting`.
@@ -287,16 +352,80 @@ curl --fail-with-body --silent --show-error \
   --request POST "$API_URL/api/projects/$PROJECT_ID/incidents/lighting/" \
   --header "Authorization: Bearer $ACCESS_TOKEN" \
   --header 'Content-Type: application/json' \
-  --data '{
-    "title": "Projecteur sans réponse",
-    "description": "La lyre ne répond plus aux commandes DMX.",
-    "severity": "high",
-    "status": "open",
-    "date": "2026-11-03"
-  }'
+  --data "$(jq -n --arg equipment "$EQUIPMENT_ID" '{
+    title: "Projecteur sans réponse",
+    description: "La lyre ne répond plus aux commandes DMX.",
+    severity: "high",
+    status: "open",
+    date: "2027-06-11",
+    equipment_id: $equipment
+  }')"
 ```
 
 Pour les incidents, les gravités sont `low`, `medium`, `high`, `critical` et les statuts sont `open`, `in-progress`, `resolved`, `closed`. Le champ `date` (jour d’exploitation, `YYYY-MM-DD`) est obligatoire à la création et doit être compris dans les dates du projet.
+
+L’équipement lié passe alors de `ok` à `to-check`. Afficher ce qui est visible un jour donné :
+
+```bash
+curl --fail-with-body --silent --show-error \
+  "$API_URL/api/projects/$PROJECT_ID/equipment/lighting/?date=2027-06-11" \
+  --header "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+### Modifier sans tout renvoyer
+
+Seuls les champs envoyés changent. Déclarer l’équipement hors service, puis retirer son adressage DMX :
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --request PATCH "$API_URL/api/projects/$PROJECT_ID/equipment/lighting/$EQUIPMENT_ID" \
+  --header "Authorization: Bearer $ACCESS_TOKEN" \
+  --header 'Content-Type: application/json' --data '{"status":"hs"}'
+
+curl --fail-with-body --silent --show-error \
+  --request PATCH "$API_URL/api/projects/$PROJECT_ID/equipment/lighting/$EQUIPMENT_ID" \
+  --header "Authorization: Bearer $ACCESS_TOKEN" \
+  --header 'Content-Type: application/json' --data '{"dmx_universe":null,"dmx_address":null}'
+```
+
+### Donner des droits à un technicien
+
+En local, sans serveur SMTP, créer un compte par l’inscription publique, puis lui attribuer un rôle et des modules avec le compte RG :
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --request POST "$API_URL/api/auth/register" \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"son@example.com","password":"Change-This-Tech-Password-42!"}'
+
+USER_ID=$(curl --fail-with-body --silent --show-error \
+  "$API_URL/api/users/" --header "Authorization: Bearer $ACCESS_TOKEN" \
+  | jq -r '.[] | select(.email == "son@example.com") | .id')
+
+curl --fail-with-body --silent --show-error \
+  --request PATCH "$API_URL/api/users/$USER_ID/role" \
+  --header "Authorization: Bearer $ACCESS_TOKEN" \
+  --header 'Content-Type: application/json' --data '{"role":"son"}'
+
+curl --fail-with-body --silent --show-error \
+  --request PATCH "$API_URL/api/users/$USER_ID/modules" \
+  --header "Authorization: Bearer $ACCESS_TOKEN" \
+  --header 'Content-Type: application/json' --data '{"assigned_modules":["son"]}'
+```
+
+Les deux derniers appels sont nécessaires : changer le rôle ne modifie pas les modules attribués.
+
+En production, où l’inscription publique est fermée, le RG invite la personne en une seule requête. Elle reçoit un lien pour choisir son mot de passe :
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --request POST "$API_URL/api/users/" \
+  --header "Authorization: Bearer $ACCESS_TOKEN" \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"lumiere@example.com","role":"lumiere"}'
+```
+
+Cet appel répond `503 EMAIL_UNAVAILABLE` si l’envoi d’emails n’est pas configuré (`AUTH_INVITATION_URL` et SMTP).
 
 ## Rôles, modules et isolation des données
 
@@ -311,6 +440,20 @@ Pour les incidents, les gravités sont `low`, `medium`, `high`, `critical` et le
 
 Un utilisateur possède un rôle et peut recevoir plusieurs modules dans `assigned_modules`. Par exemple, `{"assigned_modules":["lumiere","son"]}` permet de lui attribuer les deux domaines. Le RG retrouve les comptes de son théâtre avec `GET /api/users`, puis modifie leur rôle et leurs modules via `/api/users/:id/role` et `/api/users/:id/modules`.
 
+### Matrice des droits
+
+| Ressource | `rg` | `lumiere`, `son`, `plateau` |
+| --- | --- | --- |
+| Utilisateurs, modules du théâtre | Lecture et modification | Aucun accès |
+| Projets | Lecture, création, modification, suppression | Lecture |
+| Matériel (`lighting`, `audio`, `stage`) | Lecture ; écriture si le module est actif dans le projet | Idem, sur les modules attribués seulement |
+| Incidents (`lighting`, `audio`) | Lecture ; écriture si le module est actif dans le projet | Idem, sur les modules attribués seulement |
+| Événements | Lecture, création, modification, suppression | Lecture, création, modification |
+| Équipe | Lecture, création, modification, suppression | Lecture |
+| Son compte, ses sessions, ses appareils | Oui | Oui |
+
+L’accès au matériel et aux incidents dépend des **modules attribués**, pas du nom du rôle. Un compte créé par l’inscription publique reçoit le rôle et le module `plateau` ; un compte invité reçoit ceux choisis par le RG.
+
 ### Règles principales
 
 - Le RG gère les projets, les rôles, les attributions et la configuration des modules de son théâtre.
@@ -319,7 +462,7 @@ Un utilisateur possède un rôle et peut recevoir plusieurs modules dans `assign
 - Le matériel prend en charge `lighting`, `audio` et `stage`. Les incidents prennent en charge `lighting` et `audio`.
 - Le théâtre de la requête provient de l’identité authentifiée. Un client ne choisit pas son théâtre en ajoutant un `theatre_id` dans un payload métier.
 
-Les routes `/api/modules/` configurent l’état des modules au niveau du théâtre. La configuration `modules_config` appartient à chaque projet ; les routes matériel et incidents vérifient cette configuration de projet.
+Les routes `/api/modules/` enregistrent l’état des modules au niveau du théâtre, mais **aucune route métier ne le vérifie aujourd’hui**. Seule la configuration `modules_config` de chaque projet autorise ou bloque les écritures de matériel et d’incidents.
 
 Les fiches gérées par `/api/team/` décrivent les membres d’équipe. La création d’une fiche ne crée pas de compte d’authentification.
 
@@ -336,6 +479,9 @@ Dans les tableaux, **authentifié** signifie « session valide et données du m�
 | `POST` | `/api/auth/register` | Public si l’inscription est activée ; email et mot de passe. |
 | `POST` | `/api/auth/verify-email` | Public ; token de vérification dans le champ `token`. |
 | `POST` | `/api/auth/resend-verification` | Public ; demande de renvoi pour un `email`. |
+| `POST` | `/api/auth/accept-invitation` | Public ; mot de passe choisi par une personne invitée, ouvre sa première session. |
+| `POST` | `/api/auth/forgot-password` | Public ; demande un lien de réinitialisation, réponse identique dans tous les cas. |
+| `POST` | `/api/auth/reset-password` | Public ; nouveau mot de passe, révoque toutes les sessions. |
 | `POST` | `/api/auth/login` | Public ; renvoie une paire access/refresh. |
 | `POST` | `/api/auth/refresh` | Refresh token dans le corps ; renouvelle les tokens. |
 | `POST` | `/api/auth/logout` | Refresh token dans le corps ; révoque sa session. |
@@ -353,6 +499,8 @@ Pour `refresh` et `logout`, le corps est `{"refresh_token":"<valeur>"}`. Les rou
 | Méthode | Route | Accès / usage |
 | --- | --- | --- |
 | `GET` | `/api/users?limit=&offset=` | RG ; utilisateurs du théâtre triés par email (50 par défaut, 200 max). |
+| `POST` | `/api/users` | RG ; invite une personne dans son théâtre. |
+| `POST` | `/api/users/:id/invitation` | RG ; renvoie une invitation en attente et annule le lien précédent. |
 | `PATCH` | `/api/users/:id/role` | RG ; `{"role":"son"}` par exemple. |
 | `PATCH` | `/api/users/:id/modules` | RG ; tableau `assigned_modules`. |
 | `GET` | `/api/modules/` | RG ; modules du théâtre. |
@@ -390,7 +538,80 @@ Les listes de matériel et d’incidents acceptent `?date=YYYY-MM-DD` pour n’a
 | `GET` | `/api/health/ready` | Public ; processus HTTP et CouchDB disponibles. |
 | `GET` | `/api/health` | Alias public de `ready`. |
 
-### Réponses et erreurs
+## Corps des requêtes
+
+Les champs marqués **requis** le sont à la création. Les horodatages sont en RFC 3339, les jours en `YYYY-MM-DD`.
+
+### Comptes
+
+| Route | Champs |
+| --- | --- |
+| `register`, `login` | `email` et `password` **requis** |
+| `refresh`, `logout` | `refresh_token` **requis** |
+| `verify-email` | `token` **requis** |
+| `resend-verification` | `email` **requis** |
+| `POST /api/users` | `email` et `role` **requis** ; `assigned_modules` facultatif : le module du rôle par défaut, aucun pour `rg` |
+| `accept-invitation`, `reset-password` | `token` et `password` **requis** |
+| `forgot-password` | `email` **requis** |
+| `offline-grants` | `name` **requis**, 2 à 100 caractères ; chaque appel enregistre un nouvel appareil |
+| `users/:id/role` | `role` : `rg`, `lumiere`, `son`, `plateau` |
+| `users/:id/modules` | `assigned_modules` : liste de `lumiere`, `son`, `plateau` ; remplace la liste existante |
+
+`register` renvoie des tokens, ou `{"status":"verification_required"}` si la vérification d’email est active. `resend-verification` et `forgot-password` ne révèlent pas si un compte existe : ils renvoient `202` dans les deux cas. `GET /api/users` ajoute `"invitation_pending": true` aux comptes invités qui n’ont pas encore choisi leur mot de passe.
+
+### Projet
+
+| Champ | Règle |
+| --- | --- |
+| `name`, `venue` | **Requis** |
+| `start_date`, `end_date` | **Requis** ; `end_date` postérieure ou égale à `start_date` |
+| `modules_config` | `{"lighting","audio","stage"}` booléens ; tous actifs si l’objet est absent à la création. À la modification, l’objet fourni remplace l’ancien en entier |
+
+### Matériel
+
+| Champ | Règle |
+| --- | --- |
+| `name` | **Requis**, unique dans le projet et le module, sans tenir compte de la casse |
+| `kind` | **Requis**. `lighting` : `moving-head`, `fixed`, `laser`, `other` ; `audio` : `microphone`, `wireless`, `console`, `speaker`, `other` ; `stage` : `set`, `safety`, `rigging`, `other` |
+| `status` | `ok` (défaut), `to-check`, `hs`, `repair` |
+| `position` | `{"x","y","z"}` ; absente tant que le matériel n’est pas placé |
+| `available_from`, `available_to` | Jours compris dans les dates du projet |
+| `dmx_universe`, `dmx_address`, `dmx_channels` | `lighting` seulement ; univers ≥ 0, plage dans 1–512, univers et adresse requis ensemble, 1 canal par défaut |
+| `qr_code`, `location`, `zone`, `responsible_person`, `last_check`, `notes` | Facultatifs |
+
+### Incident
+
+| Champ | Règle |
+| --- | --- |
+| `title`, `description` | **Requis** |
+| `severity` | **Requis** : `low`, `medium`, `high`, `critical` |
+| `date` | **Requis** à la création, compris dans les dates du projet |
+| `status` | `open` (défaut), `in-progress`, `resolved`, `closed` |
+| `equipment_id` | Matériel du même projet et du même module |
+| `resolved_at`, `resolution_notes` | `resolved_at` est renseigné automatiquement à la résolution et effacé à la réouverture |
+| `images` | Liste de chaînes ; l’API ne reçoit pas de fichier |
+
+### Événement et équipe
+
+| Ressource | Champs |
+| --- | --- |
+| Événement | `title` **requis** ; `startDate`, `endDate`, `venue`, `stage`, `checklistProgress`, `equipmentIds`, `teamMembers` ; `status` : `planning` (défaut), `setup`, `running`, `strike`, `completed` |
+| Membre d’équipe | `name` et `email` **requis** ; `role`, `avatar`, `phone`, `permissions` |
+
+### Modifications (`PATCH`)
+
+| Ressource | Champ absent | Effacer une valeur |
+| --- | --- | --- |
+| Projet | Conservé | Sans objet : tous les champs sont requis |
+| Matériel | Conservé | `""` pour `qr_code`, `location`, `zone`, `responsible_person`, `notes`, `available_from`, `available_to` ; `{"dmx_universe":null,"dmx_address":null}` pour le DMX |
+| Incident | Conservé | `{"equipment_id":""}` détache le matériel ; `[]` vide `images` ; `""` vide `resolution_notes` |
+| Événement, membre d’équipe | **Remplacement complet** : renvoyer tous les champs | Omettre le champ |
+
+- Pour le matériel et les incidents, `null` équivaut à un champ absent, sauf pour `dmx_universe` et `dmx_address`. Un corps `{}` n’écrit rien.
+- Un `status` vide est ignoré pour le matériel, mais remet un incident à `open`.
+- L’objet fusionné est validé en entier : changer seulement l’univers DMX peut entrer en conflit avec l’adresse enregistrée.
+
+## Réponses et erreurs
 
 Les lectures et mises à jour réussies renvoient généralement `200`, les créations `201` et les suppressions `204` sans corps. Les erreurs utilisent cette enveloppe, éventuellement enrichie d’un objet `fields` pour la validation des champs :
 
@@ -408,23 +629,68 @@ Les lectures et mises à jour réussies renvoient généralement `200`, les cré
 | `400` | Corps invalide ou règle de validation non respectée. |
 | `401` | Authentification absente, token invalide, session expirée ou révoquée. |
 | `403` | Droits insuffisants, module inactif ou email non vérifié. |
-| `404` | Ressource introuvable ou masquée parce qu’elle appartient à un autre théâtre. |
-| `409` | Email ou nom déjà utilisé, conflit de révision CouchDB ou chevauchement DMX. |
+| `404` | Route inconnue, ressource introuvable ou masquée parce qu’elle appartient à un autre théâtre. |
+| `405` | Méthode non autorisée pour cette route. |
+| `409` | Email ou nom déjà utilisé, invitation déjà acceptée, conflit de révision CouchDB ou chevauchement DMX. |
+| `413` | Corps de requête trop volumineux. |
 | `429` | Limite de requêtes atteinte ou compte temporairement verrouillé. |
-| `500` | Erreur interne lors du traitement. |
-| `503` | Vérification des sessions/autorisations indisponible, ou CouchDB indisponible sur la route de disponibilité. |
+| `500` | Erreur interne lors du traitement (voir aussi les [limites connues](#limites-connues-et-travaux-restants)). |
+| `503` | Vérification des sessions/autorisations ou envoi d’emails indisponible, ou CouchDB indisponible sur la route de disponibilité. |
+
+### Codes d’erreur
+
+| Code | Statut | Origine |
+| --- | --- | --- |
+| `VALIDATION_ERROR` | `400` | Corps ou champ invalide |
+| `INVALID_VERIFICATION_TOKEN` | `400` | Lien de vérification invalide ou expiré |
+| `INVALID_INVITATION_TOKEN` | `400` | Invitation invalide, expirée ou déjà utilisée |
+| `INVALID_RESET_TOKEN` | `400` | Lien de réinitialisation invalide, expiré ou déjà utilisé |
+| `REQUEST_ERROR` | `4xx` | Autre requête refusée avant d’atteindre une route |
+| `UNAUTHORIZED` | `401` | Token absent, invalide, expiré ou session révoquée |
+| `INVALID_CREDENTIALS` | `401` | Email ou mot de passe incorrect |
+| `INVALID_REFRESH_TOKEN` | `401` | Refresh token invalide, expiré ou déjà utilisé |
+| `FORBIDDEN` | `403` | Rôle insuffisant, module non attribué ou autre théâtre |
+| `MODULE_INACTIVE` | `403` | Écriture sur un module désactivé dans le projet |
+| `EMAIL_NOT_VERIFIED` | `403` | Email à confirmer avant connexion |
+| `NOT_FOUND` | `404` | Route ou ressource absente, ou hors du périmètre |
+| `METHOD_NOT_ALLOWED` | `405` | Méthode non autorisée pour cette route |
+| `EMAIL_ALREADY_EXISTS` | `409` | Compte déjà créé avec cet email |
+| `DUPLICATE_NAME` | `409` | Nom de matériel déjà utilisé dans le module |
+| `DMX_CONFLICT` | `409` | Plage DMX déjà occupée |
+| `INVITATION_NOT_PENDING` | `409` | Renvoi demandé pour un compte déjà activé |
+| `CONFLICT` | `409` | Projet, matériel, incident ou compte modifié entre-temps ; relire puis réessayer |
+| `PAYLOAD_TOO_LARGE` | `413` | Corps de plus de 2 Mio |
+| `RATE_LIMIT_EXCEEDED` | `429` | Trop de requêtes depuis cette adresse IP |
+| `ACCOUNT_LOCKED` | `429` | 5 échecs de connexion ; compte bloqué 15 minutes |
+| `INTERNAL_ERROR` | `500` | Erreur interne, sans détail exposé |
+| `AUTH_UNAVAILABLE` | `503` | Session ou utilisateur impossible à vérifier |
+| `EMAIL_UNAVAILABLE` | `503` | Envoi d’emails non configuré ou en échec |
 
 ## Authentification et fonctionnement hors ligne
 
+### Création d’un compte
+
+| Voie | Quand | Théâtre, rôle et modules |
+| --- | --- | --- |
+| Premier RG | Au démarrage, avec `BOOTSTRAP_ADMIN_*`, si aucun RG n’existe | `DEFAULT_THEATRE_ID`, `rg` |
+| Invitation | `POST /api/users` par un RG | Théâtre du RG, rôle et modules choisis par le RG |
+| Inscription publique | `POST /api/auth/register`, si `ALLOW_PUBLIC_REGISTRATION` | `DEFAULT_THEATRE_ID`, `plateau` |
+
+Une invitation est valable 72 heures et ne sert qu’une fois. Le RG ne connaît jamais le mot de passe, et le compte ne peut pas se connecter avant l’acceptation. Si l’envoi échoue, le compte reste en attente : utiliser `POST /api/users/:id/invitation`.
+
+### Mot de passe oublié
+
+`forgot-password` envoie un lien valable 30 minutes, au plus un par minute et par compte. La recherche et l’envoi se font en arrière-plan. `reset-password` change le mot de passe, lève le verrouillage, valide l’email et révoque toutes les sessions ; l’utilisateur se reconnecte ensuite. Les autorisations hors ligne déjà délivrées restent valables jusqu’à leur expiration.
+
 ### Cycle d’une session
 
-1. L’inscription crée un utilisateur dans le théâtre `DEFAULT_THEATRE_ID`.
-2. Lorsque la vérification d’email est activée, l’API demande cette vérification avant de permettre la connexion. Un lien à usage unique est envoyé par SMTP ; la validation du token crée une première session.
+1. Une personne invitée obtient sa première session en choisissant son mot de passe ; les autres comptes passent par l’inscription ou la connexion.
+2. Lorsque la vérification d’email est activée, l’inscription publique demande cette vérification avant de permettre la connexion. Un lien à usage unique est envoyé par SMTP ; la validation du token crée une première session.
 3. La connexion renvoie un **access token de 15 minutes** et un **refresh token de 30 jours**.
 4. `/api/auth/refresh` remplace le refresh token par un nouveau. La réutilisation d’un ancien refresh token révoque la famille de session concernée.
 5. `/api/auth/logout` révoque une session ; `/api/auth/logout-all` révoque toutes les sessions de l’utilisateur.
 
-Le middleware relit la session et l’utilisateur dans CouchDB. Une révocation ou un changement de droits prend donc effet sur les requêtes protégées suivantes. Les mots de passe sont hachés avec bcrypt ; les refresh tokens et tokens de vérification sont stockés sous forme de hash.
+Le middleware relit la session et l’utilisateur dans CouchDB. Une révocation ou un changement de droits prend donc effet sur les requêtes protégées suivantes. Les mots de passe sont hachés avec bcrypt ; les refresh tokens et les tokens envoyés par email sont stockés sous forme de hash.
 
 L’application cliente doit conserver ses refresh tokens dans le stockage sécurisé de sa plateforme et ses access tokens en mémoire. Le guide [Authentification](docs/authentication.md) détaille les flux, le stockage et les propriétés de sécurité.
 
@@ -435,6 +701,44 @@ L’application cliente doit conserver ses refresh tokens dans le stockage sécu
 Cette autorisation permet au client de contrôler l’accès à sa base locale. Elle n’est pas acceptée comme access token par l’API et ne donne pas un accès administrateur à CouchDB. Un appareil déconnecté conserve son autorisation déjà téléchargée jusqu’à son expiration ; une révocation ne peut lui être transmise qu’à la reconnexion.
 
 **La réplication distante PouchDB ↔ CouchDB n’est pas encore disponible.** Elle nécessite un accès client dédié, filtré par théâtre/projet et excluant les données d’identité, sessions et audits d’authentification.
+
+## Sécurité
+
+| Protection | Mise en œuvre |
+| --- | --- |
+| Mots de passe | bcrypt coût 12 ; 12 à 72 octets avec minuscule, majuscule, chiffre et caractère spécial |
+| Access token | JWT HS256 de 15 minutes, émetteur et audience vérifiés |
+| Refresh token | 30 jours, à usage unique, stocké sous forme de hash SHA-256 ; un rejeu révoque la session |
+| Verrouillage | 15 minutes après 5 échecs de connexion |
+| Limite `register` | 10 requêtes par minute et par IP |
+| Liens envoyés par email | Usage unique ; vérification 24 h, invitation 72 h, réinitialisation 30 min ; token placé dans le fragment de l’URL |
+| Limite `login`, `refresh`, `verify-email`, `resend-verification`, `accept-invitation`, `forgot-password`, `reset-password` | 5 requêtes par minute et par IP, quota commun à ces routes |
+| Taille des corps | 16 Kio sur les routes de comptes et d’administration des utilisateurs, 2 Mio ailleurs |
+| Délais HTTP | Lecture 15 s, écriture 30 s, inactivité 60 s |
+| En-têtes | `X-Content-Type-Options`, `X-Frame-Options`, `Strict-Transport-Security` ; Caddy ajoute `Referrer-Policy` |
+| CORS | Origines de `CORS_ORIGINS` ; méthodes `GET`, `POST`, `PATCH`, `DELETE`, `OPTIONS` |
+| Réseau | TLS 1.3 par Caddy ; CouchDB sur un réseau Docker interne |
+| Conteneur backend | Utilisateur non root, système de fichiers en lecture seule, `no-new-privileges` |
+
+- L’adresse IP du client est lue dans `X-Forwarded-For` : ne pas exposer le backend sans un proxy de confiance comme Caddy, sinon la limite de requêtes peut être contournée.
+- Les compteurs de limite sont en mémoire : ils repartent à zéro au redémarrage et ne sont pas partagés entre plusieurs instances.
+- Les réponses ne contiennent jamais de détail interne. Les mots de passe et les tokens ne sont pas journalisés.
+
+## Audit
+
+Les actions sensibles créent un document `audit::<uuid>` avec l’action, l’auteur, son rôle, la cible, le théâtre, la date et, selon l’action, des détails.
+
+| Domaine | Actions | Base |
+| --- | --- | --- |
+| Comptes | `USER_REGISTERED`, `USER_INVITED`, `INVITATION_RESENT`, `INVITATION_ACCEPTED`, `EMAIL_VERIFIED`, `PASSWORD_RESET_REQUESTED`, `PASSWORD_RESET`, `LOGIN_SUCCEEDED`, `LOGIN_FAILED` | `COUCHDB_AUTH_DB` |
+| Sessions et appareils | `SESSION_REFRESHED`, `SESSION_REVOKED`, `ALL_SESSIONS_REVOKED`, `OFFLINE_GRANT_ISSUED`, `DEVICE_REVOKED` | `COUCHDB_AUTH_DB` |
+| Droits | `ROLE_CHANGED`, `USER_MODULES_UPDATED` | `COUCHDB_AUTH_DB` |
+| Modules | `MODULE_TOGGLED` | `COUCHDB_DB` |
+| Projets | `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_DELETED` | `COUCHDB_DB` |
+| Matériel | `EQUIPMENT_CREATED`, `MATERIAL_UPDATED`, `EQUIPMENT_DELETED` | `COUCHDB_DB` |
+| Incidents | `INCIDENT_REPORTED`, `INCIDENT_UPDATED`, `INCIDENT_DELETED` | `COUCHDB_DB` |
+
+L’écriture est faite au mieux : un échec d’audit ne bloque pas l’opération. Aucune route ne permet de lire l’audit ; les événements opérationnels et l’équipe ne sont pas audités.
 
 ## Configuration
 
@@ -463,10 +767,12 @@ Conserver `USER_ID_SECRET` stable pour une base existante : il intervient dans l
 | --- | --- | --- |
 | `ALLOW_PUBLIC_REGISTRATION` | `true` dans le serveur ; `false` dans Compose de production | Active l’inscription publique dans le théâtre par défaut. |
 | `AUTH_REQUIRE_EMAIL_VERIFICATION` | `true` ; `false` dans l’exemple local | Exige la vérification de l’email. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Requis lorsque la vérification est activée | Serveur, port et expéditeur ; port `587` dans les exemples. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Requis si la vérification, les invitations ou la réinitialisation sont activées | Serveur, port et expéditeur ; port `587` dans les exemples. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Facultatifs | Identifiants SMTP. |
 | `SMTP_IMPLICIT_TLS` | `false` | Utilise STARTTLS par défaut ; `true` sélectionne TLS dès la connexion. |
 | `AUTH_VERIFICATION_URL` | Requise lorsque la vérification est activée | URL cliente utilisée pour construire le lien de confirmation. |
+| `AUTH_INVITATION_URL` | Vide : invitations désactivées ; requise par le Compose de production | Page HTTPS où une personne invitée choisit son mot de passe. |
+| `AUTH_PASSWORD_RESET_URL` | Vide : réinitialisation désactivée ; requise par le Compose de production | Page HTTPS où choisir un nouveau mot de passe. |
 | `OFFLINE_SIGNING_KEY` | Requise | Graine Ed25519 de 32 octets encodée en base64. |
 | `OFFLINE_KEY_ID` | `offline-2026-01` | Identifiant public de la clé de signature. |
 | `OFFLINE_AUDIENCE` | `stageops-offline` | Audience des autorisations locales. |
@@ -497,6 +803,18 @@ go test -race ./...
 
 Les tests unitaires utilisent des doubles de test ou des serveurs HTTP locaux et ne nécessitent pas d’instance CouchDB. Le détecteur de courses nécessite une chaîne de compilation C compatible.
 
+```bash
+# Un seul domaine, avec le détail et la couverture.
+go test -v -cover ./internal/equipment
+
+# Formatage et vulnérabilités, comme dans la CI.
+gofmt -l $(git ls-files '*.go')
+go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+"$(go env GOPATH)/bin/govulncheck" ./...
+```
+
+Les tests sont placés à côté du code (`service_test.go`, `handler_test.go`, `repository_test.go`). Les repositories sont remplacés par des doubles dans les tests de service.
+
 ### Test d’intégration CouchDB
 
 Avec CouchDB local démarré et les variables de `.env` chargées :
@@ -512,7 +830,7 @@ COUCHDB_TEST_PASSWORD="$COUCHDB_PASSWORD" \
   go test -race -tags=integration ./internal/auth
 ```
 
-Ce test crée puis supprime une base temporaire. Il vérifie notamment les inscriptions concurrentes, la persistance des sessions, la rotation des refresh tokens, le rejeu et la déconnexion. Les identifiants fournis doivent permettre la création et la suppression de cette base de test.
+Ces tests créent puis suppriment des bases temporaires. Ils vérifient notamment les inscriptions concurrentes, la persistance des sessions, la rotation des refresh tokens, le rejeu, la déconnexion, l’acceptation unique d’une invitation et la révocation des sessions après une réinitialisation. Les identifiants fournis doivent permettre la création et la suppression de cette base de test.
 
 ### GitHub Actions
 
@@ -522,8 +840,9 @@ Le workflow [Backend checks](.github/workflows/backend.yml) s’exécute sur les
 - les vulnérabilités atteignables avec `govulncheck` ;
 - la syntaxe des scripts shell et les configurations Compose/Caddy ;
 - la construction des images de production ;
-- le démarrage réel de CouchDB et du backend, la disponibilité de l’API et la connexion du premier RG ;
-- la migration des données historiques exécutée deux fois et le test d’intégration CouchDB.
+- le démarrage réel de CouchDB et du backend, puis le [parcours métier](.github/integration/test_business_flow.py) : connexion, droits, projet, matériel, incident et sessions ;
+- la migration des données historiques exécutée deux fois et les tests d’intégration CouchDB ;
+- une sauvegarde, ses droits d’accès, puis la restauration des données d’origine.
 
 ## Déploiement et exploitation
 
@@ -534,7 +853,7 @@ Préparer un VPS Linux avec Docker Compose, un domaine pointant vers le serveur,
 ```bash
 cp .env.production.example .env.production
 chmod 600 .env.production
-# Renseigner les domaines, le théâtre, les secrets, SMTP et le premier RG.
+# Renseigner les domaines, les pages des emails, le théâtre, les secrets, SMTP et le premier RG.
 sh ./deploy/deploy.sh
 ```
 
@@ -578,7 +897,7 @@ sh ./deploy/backup.sh
 sh ./deploy/restore.sh /chemin/absolu/vers/la-sauvegarde.tar.gz --confirm
 ```
 
-La sauvegarde arrête brièvement le backend et CouchDB pour archiver le volume `stageops_couchdb_data`, qui contient les deux bases. Les archives sont écrites dans `backups/` et ne sont pas chiffrées. Prévoir un stockage extérieur au VPS et tester la restauration sur un environnement séparé.
+La sauvegarde arrête brièvement le backend et CouchDB pour archiver le volume `stageops_couchdb_data`, qui contient les deux bases. Les archives sont écrites dans `backups/`, lisibles par leur seul propriétaire, et ne sont pas chiffrées. Une archive n’apparaît sous son nom définitif qu’une fois complète. Prévoir un stockage extérieur au VPS et tester la restauration sur un environnement séparé.
 
 Les scripts utilisent `.env.production` par défaut ; `ENV_FILE` permet de fournir un autre fichier. `BACKUP_DIR` permet de changer le répertoire des archives.
 
@@ -595,28 +914,76 @@ La procédure détaillée, les prérequis du VPS et les mécanismes de restaurat
 | Inscription introuvable | Vérifier `ALLOW_PUBLIC_REGISTRATION`. La route n’est pas enregistrée lorsque cette option vaut `false`. |
 | Impossible de créer un projet après inscription | Le compte créé est `plateau`. Utiliser le RG initial pour gérer les projets et les droits. |
 | `EMAIL_NOT_VERIFIED` | Confirmer l’email ; en développement uniquement, `.env.example` désactive cette exigence. |
+| `500` en écrivant dans un projet | Vérifier l’identifiant du projet et le nom du module dans l’URL (voir les [limites connues](#limites-connues-et-travaux-restants)). |
+| Champs effacés après un `PATCH` d’événement ou d’équipe | Renvoyer l’objet complet (voir [Modifications](#modifications-patch)). |
+| `EMAIL_UNAVAILABLE` | Renseigner `AUTH_INVITATION_URL` ou `AUTH_PASSWORD_RESET_URL` et SMTP ; sinon, chercher l’échec d’envoi dans les logs du backend. |
+| Invitation non reçue | Corriger SMTP, puis `POST /api/users/:id/invitation` ; l’identifiant est dans `GET /api/users`. |
+| Aucun email de réinitialisation | Vérifier que le compte est activé, attendre une minute entre deux demandes et consulter les logs : un échec d’envoi n’est pas signalé au client. |
 | `MODULE_INACTIVE` ou `403` sur du matériel | Vérifier à la fois les modules attribués au compte et `modules_config` dans le projet. |
 | `404` sur une ressource existante | Vérifier l’identifiant utilisé et le théâtre du compte connecté. |
 | `401` après une déconnexion ou à expiration | Utiliser les tokens d’une session valide ; un refresh token consommé ne doit pas être réutilisé. |
 | `429` lors des essais d’authentification | Attendre la fin de la fenêtre de limitation ou du verrouillage du compte. |
 | Erreur CORS dans le navigateur | Renseigner l’origine exacte du frontend dans `CORS_ORIGINS`, puis redémarrer le backend. |
 
+## Limites connues et travaux restants
+
+### Comportements à connaître
+
+| Sujet | Comportement actuel |
+| --- | --- |
+| Écriture dans un projet ou un module inconnu | `500` au lieu de `404` ou `400` |
+| Conflit de révision sur un événement ou un membre d’équipe | `500` au lieu de `409` |
+| Unicité du nom et conflit DMX | Vérifiés avant l’écriture : deux requêtes simultanées peuvent passer |
+| `/api/modules/` | L’état du théâtre ne bloque aucune opération |
+| Incidents plateau | Le module `stage` est refusé |
+| Suppression d’un projet | Son matériel et ses incidents ne sont pas supprimés |
+| Événements et équipe | `PATCH` remplace tout ; pas de `created_at` ni `updated_at`, pas d’audit |
+| Comptes | Pas de suppression ni de désactivation ; pas de changement de mot de passe une fois connecté |
+
+### Fonctionnalités non disponibles
+
+- réplication PouchDB ↔ CouchDB ([contrat proposé](docs/adr/0002-offline-sync-contract.md)) ;
+- notifications temps réel ;
+- export CSV ou PDF côté serveur ;
+- envoi de photos d’incident ;
+- suivi de durée de vie du matériel (RUL) ;
+- lecture de l’audit par l’API.
+
+Les issues du projet sont suivies dans le dépôt [StageOps](https://github.com/StageOps-EIP/StageOps/issues).
+
 ## Documentation et contribution
 
 | Document | Contenu |
 | --- | --- |
-| [Authentification](docs/authentication.md) | Sessions, vérification d’email, stockage client, appareils et autorisations hors ligne. |
+| [Authentification](docs/authentication.md) | Invitations, mot de passe oublié, sessions, vérification d’email, stockage client, appareils et autorisations hors ligne. |
+| [Modèle de données](docs/domain-model.md) | Projet, matériel, incidents et règles de statut. |
 | [Déploiement VPS](docs/vps-deployment.md) | Configuration de production, migration, sauvegarde et restauration. |
 | [Décision d’architecture](docs/adr/0001-go-fiber-pouchdb-couchdb.md) | Choix Go Fiber et PouchDB/CouchDB. |
+| [Contrat de synchronisation](docs/adr/0002-offline-sync-contract.md) | Proposition pour les incidents hors ligne. |
 | [Mapping RNCP Bloc 2](docs/rncp-block-2.md) | Correspondance entre les réalisations backend et les compétences documentées. |
+
+| Autre dépôt | Rôle |
+| --- | --- |
+| [StageOps](https://github.com/StageOps-EIP/StageOps) | Issues, jalons et [wiki](https://github.com/StageOps-EIP/StageOps/wiki) du projet. |
+| [StageOps-web-app](https://github.com/StageOps-EIP/StageOps-web-app) | Application Web. |
+| [StageOps-mobile-app](https://github.com/StageOps-EIP/StageOps-mobile-app) | Application mobile. |
 
 Pour contribuer :
 
-1. Créer une branche depuis `main` à jour.
+1. Créer une branche `feat/<sujet>`, `fix/<sujet>` ou `chore/<sujet>` depuis `main` à jour ; une issue par branche.
 2. Respecter la séparation entre traitement HTTP, règles métier et persistance. Propager le contexte du théâtre lors des accès aux données.
 3. Ajouter ou adapter les tests qui démontrent le comportement modifié et mettre à jour la documentation concernée.
 4. Formater les fichiers Go modifiés avec `gofmt` et exécuter les vérifications locales.
 5. Ouvrir une pull request décrivant le changement et les vérifications réalisées. Utiliser des commits Conventional Commits, par exemple `feat(projects): add project validation`.
+
+### Ajouter un domaine métier
+
+1. Créer `internal/<domaine>/` avec `models.go`, `repository.go`, `service.go` et `handler.go`.
+2. Dans le repository, lire le théâtre avec `tenant.RequireTheatreID` et filtrer toutes les lectures.
+3. Ajouter la vue `by_theatre` dans `entrypoint.sh`.
+4. Déclarer les routes et leurs contrôles d’accès dans `cmd/server/main.go`.
+5. Tester le cas nominal, la validation, les erreurs et l’accès depuis un autre théâtre.
+6. Mettre à jour ce README et `docs/domain-model.md`.
 
 ## Statut du projet
 
