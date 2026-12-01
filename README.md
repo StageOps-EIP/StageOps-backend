@@ -45,7 +45,7 @@ Le backend est développé en **Go avec Fiber** et utilise **CouchDB** pour la p
 
 | Domaine | Fonctionnalités disponibles |
 | --- | --- |
-| Comptes et sessions | Invitation par le régisseur général, inscription facultative, vérification d’email, connexion, mot de passe oublié, renouvellement des tokens et révocation des sessions. |
+| Comptes et sessions | Invitation par le régisseur général, inscription facultative, vérification d’email, connexion, mot de passe oublié ou changé, désactivation, renouvellement des tokens et révocation des sessions. |
 | Autorisations | Rôles techniques, attribution de plusieurs modules et contrôle des opérations selon la configuration du projet. |
 | Projets | Création, consultation, modification et suppression ; lieu, dates et activation des modules lumière, son et plateau. |
 | Matériel | Inventaire par projet et module, état, positions 3D, période de disponibilité, adressage DMX et détection des chevauchements de canaux. |
@@ -444,7 +444,7 @@ Un utilisateur possède un rôle et peut recevoir plusieurs modules dans `assign
 
 | Ressource | `rg` | `lumiere`, `son`, `plateau` |
 | --- | --- | --- |
-| Utilisateurs, modules du théâtre | Lecture et modification | Aucun accès |
+| Utilisateurs, modules du théâtre | Lecture, invitation, modification, désactivation | Aucun accès |
 | Projets | Lecture, création, modification, suppression | Lecture |
 | Matériel (`lighting`, `audio`, `stage`) | Lecture ; écriture si le module est actif dans le projet | Idem, sur les modules attribués seulement |
 | Incidents (`lighting`, `audio`, `stage`) | Lecture ; écriture si le module est actif dans le projet | Idem, sur les modules attribués seulement |
@@ -486,6 +486,7 @@ Dans les tableaux, **authentifié** signifie « session valide et données du m�
 | `POST` | `/api/auth/refresh` | Refresh token dans le corps ; renouvelle les tokens. |
 | `POST` | `/api/auth/logout` | Refresh token dans le corps ; révoque sa session. |
 | `POST` | `/api/auth/logout-all` | Authentifié ; révoque toutes les sessions du compte. |
+| `POST` | `/api/auth/change-password` | Authentifié ; nouveau mot de passe, révoque les sessions et renvoie de nouveaux tokens. |
 | `GET` | `/api/auth/me` | Authentifié ; profil courant. |
 | `GET` | `/api/auth/devices` | Authentifié ; appareils du compte. |
 | `POST` | `/api/auth/offline-grants` | Authentifié ; nom d’appareil dans `name`, renvoie une autorisation signée. |
@@ -503,6 +504,7 @@ Pour `refresh` et `logout`, le corps est `{"refresh_token":"<valeur>"}`. Les rou
 | `POST` | `/api/users/:id/invitation` | RG ; renvoie une invitation en attente et annule le lien précédent. |
 | `PATCH` | `/api/users/:id/role` | RG ; `{"role":"son"}` par exemple. |
 | `PATCH` | `/api/users/:id/modules` | RG ; tableau `assigned_modules`. |
+| `PATCH` | `/api/users/:id/status` | RG ; `{"active":false}` désactive le compte, `true` le réactive. |
 | `GET` | `/api/modules/` | RG ; modules du théâtre. |
 | `PATCH` | `/api/modules/:name/toggle` | RG ; inverse l’état de `lumiere`, `son` ou `plateau`. |
 | `GET` | `/api/projects/` | Authentifié ; liste des projets. |
@@ -553,11 +555,13 @@ Les champs marqués **requis** le sont à la création. Les horodatages sont en 
 | `POST /api/users` | `email` et `role` **requis** ; `assigned_modules` facultatif : le module du rôle par défaut, aucun pour `rg` |
 | `accept-invitation`, `reset-password` | `token` et `password` **requis** |
 | `forgot-password` | `email` **requis** |
+| `change-password` | `current_password` et `new_password` **requis** |
+| `users/:id/status` | `active` **requis**, booléen |
 | `offline-grants` | `name` **requis**, 2 à 100 caractères ; chaque appel enregistre un nouvel appareil |
 | `users/:id/role` | `role` : `rg`, `lumiere`, `son`, `plateau` |
 | `users/:id/modules` | `assigned_modules` : liste de `lumiere`, `son`, `plateau` ; remplace la liste existante |
 
-`register` renvoie des tokens, ou `{"status":"verification_required"}` si la vérification d’email est active. `resend-verification` et `forgot-password` ne révèlent pas si un compte existe : ils renvoient `202` dans les deux cas. `GET /api/users` ajoute `"invitation_pending": true` aux comptes invités qui n’ont pas encore choisi leur mot de passe.
+`register` renvoie des tokens, ou `{"status":"verification_required"}` si la vérification d’email est active. `resend-verification` et `forgot-password` ne révèlent pas si un compte existe : ils renvoient `202` dans les deux cas. `GET /api/users` ajoute `"invitation_pending": true` aux comptes invités qui n’ont pas encore choisi leur mot de passe, et `disabled_at` aux comptes désactivés.
 
 ### Projet
 
@@ -645,12 +649,14 @@ Les lectures et mises à jour réussies renvoient généralement `200`, les cré
 | `INVALID_VERIFICATION_TOKEN` | `400` | Lien de vérification invalide ou expiré |
 | `INVALID_INVITATION_TOKEN` | `400` | Invitation invalide, expirée ou déjà utilisée |
 | `INVALID_RESET_TOKEN` | `400` | Lien de réinitialisation invalide, expiré ou déjà utilisé |
+| `INVALID_CURRENT_PASSWORD` | `400` | Mot de passe actuel incorrect |
 | `REQUEST_ERROR` | `4xx` | Autre requête refusée avant d’atteindre une route |
 | `UNAUTHORIZED` | `401` | Token absent, invalide, expiré ou session révoquée |
 | `INVALID_CREDENTIALS` | `401` | Email ou mot de passe incorrect |
 | `INVALID_REFRESH_TOKEN` | `401` | Refresh token invalide, expiré ou déjà utilisé |
 | `FORBIDDEN` | `403` | Rôle insuffisant, module non attribué ou autre théâtre |
 | `MODULE_INACTIVE` | `403` | Écriture sur un module désactivé dans le projet ou dans le théâtre |
+| `ACCOUNT_DISABLED` | `403` | Compte désactivé par un RG |
 | `EMAIL_NOT_VERIFIED` | `403` | Email à confirmer avant connexion |
 | `NOT_FOUND` | `404` | Route ou ressource absente, ou hors du périmètre |
 | `METHOD_NOT_ALLOWED` | `405` | Méthode non autorisée pour cette route |
@@ -658,11 +664,13 @@ Les lectures et mises à jour réussies renvoient généralement `200`, les cré
 | `DUPLICATE_NAME` | `409` | Nom de matériel déjà utilisé dans le module |
 | `PROJECT_NOT_EMPTY` | `409` | Suppression d’un projet qui contient encore du matériel ou des incidents |
 | `DMX_CONFLICT` | `409` | Plage DMX déjà occupée |
-| `INVITATION_NOT_PENDING` | `409` | Renvoi demandé pour un compte déjà activé |
+| `INVITATION_NOT_PENDING` | `409` | Renvoi demandé pour un compte déjà activé ou désactivé |
+| `LAST_RG` | `409` | Le dernier RG actif du théâtre perdrait son accès |
+| `SELF_DEACTIVATION` | `409` | Un RG tente de désactiver son propre compte |
 | `CONFLICT` | `409` | Projet, matériel, incident, événement, membre d’équipe ou compte modifié entre-temps ; relire puis réessayer |
 | `PAYLOAD_TOO_LARGE` | `413` | Corps de plus de 2 Mio |
-| `RATE_LIMIT_EXCEEDED` | `429` | Trop de requêtes depuis cette adresse IP |
-| `ACCOUNT_LOCKED` | `429` | 5 échecs de connexion ; compte bloqué 15 minutes |
+| `RATE_LIMIT_EXCEEDED` | `429` | Trop de requêtes, ou invitation renvoyée trop tôt |
+| `ACCOUNT_LOCKED` | `429` | 5 échecs de mot de passe ; compte bloqué 15 minutes |
 | `INTERNAL_ERROR` | `500` | Erreur interne, sans détail exposé |
 | `AUTH_UNAVAILABLE` | `503` | Session ou utilisateur impossible à vérifier |
 | `EMAIL_UNAVAILABLE` | `503` | Envoi d’emails non configuré ou en échec |
@@ -682,6 +690,10 @@ Une invitation est valable 72 heures et ne sert qu’une fois. Le RG ne connaît
 ### Mot de passe oublié
 
 `forgot-password` envoie un lien valable 30 minutes, au plus un par minute et par compte. La recherche et l’envoi se font en arrière-plan. `reset-password` change le mot de passe, lève le verrouillage, valide l’email et révoque toutes les sessions ; l’utilisateur se reconnecte ensuite. Les autorisations hors ligne déjà délivrées restent valables jusqu’à leur expiration.
+
+### Désactivation et dernier RG
+
+Désactiver un compte ferme tous ses accès en ligne et révoque ses sessions, sans effacer ses données ; le réactiver ne rouvre pas les anciennes sessions. Un théâtre garde toujours un RG actif : retirer ce rôle au dernier, ou le désactiver, est refusé.
 
 ### Cycle d’une session
 
@@ -710,10 +722,12 @@ Cette autorisation permet au client de contrôler l’accès à sa base locale. 
 | Mots de passe | bcrypt coût 12 ; 12 à 72 octets avec minuscule, majuscule, chiffre et caractère spécial |
 | Access token | JWT HS256 de 15 minutes, émetteur et audience vérifiés |
 | Refresh token | 30 jours, à usage unique, stocké sous forme de hash SHA-256 ; un rejeu révoque la session |
-| Verrouillage | 15 minutes après 5 échecs de connexion |
+| Verrouillage | 15 minutes après 5 échecs de connexion ou de changement de mot de passe |
 | Limite `register` | 10 requêtes par minute et par IP |
 | Liens envoyés par email | Usage unique ; vérification 24 h, invitation 72 h, réinitialisation 30 min ; token placé dans le fragment de l’URL |
 | Limite `login`, `refresh`, `verify-email`, `resend-verification`, `accept-invitation`, `forgot-password`, `reset-password` | 5 requêtes par minute et par IP, quota commun à ces routes |
+| Limite des invitations | 20 requêtes par minute et par RG ; un renvoi par minute et par compte |
+| Limite `change-password` | 5 requêtes par minute et par utilisateur |
 | Taille des corps | 16 Kio sur les routes de comptes et d’administration des utilisateurs, 2 Mio ailleurs |
 | Délais HTTP | Lecture 15 s, écriture 30 s, inactivité 60 s |
 | En-têtes | `X-Content-Type-Options`, `X-Frame-Options`, `Strict-Transport-Security` ; Caddy ajoute `Referrer-Policy` |
@@ -731,9 +745,9 @@ Les actions sensibles créent un document `audit::<uuid>` avec l’action, l’a
 
 | Domaine | Actions | Base |
 | --- | --- | --- |
-| Comptes | `USER_REGISTERED`, `USER_INVITED`, `INVITATION_RESENT`, `INVITATION_ACCEPTED`, `EMAIL_VERIFIED`, `PASSWORD_RESET_REQUESTED`, `PASSWORD_RESET`, `LOGIN_SUCCEEDED`, `LOGIN_FAILED` | `COUCHDB_AUTH_DB` |
+| Comptes | `USER_REGISTERED`, `USER_INVITED`, `INVITATION_RESENT`, `INVITATION_ACCEPTED`, `EMAIL_VERIFIED`, `PASSWORD_RESET_REQUESTED`, `PASSWORD_RESET`, `PASSWORD_CHANGED`, `LOGIN_SUCCEEDED`, `LOGIN_FAILED` | `COUCHDB_AUTH_DB` |
 | Sessions et appareils | `SESSION_REFRESHED`, `SESSION_REVOKED`, `ALL_SESSIONS_REVOKED`, `OFFLINE_GRANT_ISSUED`, `DEVICE_REVOKED` | `COUCHDB_AUTH_DB` |
-| Droits | `ROLE_CHANGED`, `USER_MODULES_UPDATED` | `COUCHDB_AUTH_DB` |
+| Droits | `ROLE_CHANGED`, `USER_MODULES_UPDATED`, `USER_DEACTIVATED`, `USER_REACTIVATED` | `COUCHDB_AUTH_DB` |
 | Modules | `MODULE_TOGGLED` | `COUCHDB_DB` |
 | Projets | `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_DELETED` | `COUCHDB_DB` |
 | Matériel | `EQUIPMENT_CREATED`, `MATERIAL_UPDATED`, `EQUIPMENT_DELETED` | `COUCHDB_DB` |
@@ -842,7 +856,7 @@ Le workflow [Backend checks](.github/workflows/backend.yml) s’exécute sur les
 - les vulnérabilités atteignables avec `govulncheck` ;
 - la syntaxe des scripts shell et les configurations Compose/Caddy ;
 - la construction des images de production ;
-- le démarrage réel de CouchDB et du backend, puis le [parcours métier](.github/integration/test_business_flow.py) : connexion, droits, modules, projet, matériel, incident et sessions ;
+- le démarrage réel de CouchDB et du backend, puis le [parcours métier](.github/integration/test_business_flow.py) : connexion, droits, modules, projet, matériel, incident, sessions et vie du compte ;
 - la migration des données historiques exécutée deux fois et les tests d’intégration CouchDB ;
 - une sauvegarde, ses droits d’accès, puis la restauration des données d’origine.
 
@@ -935,7 +949,7 @@ La procédure détaillée, les prérequis du VPS et les mécanismes de restaurat
 | Unicité du nom et conflit DMX | Garantis pour une seule instance de l’API ; plusieurs instances demanderaient un verrou partagé |
 | `/api/modules/` | Réglable seulement pour les modules créés au démarrage dans `DEFAULT_THEATRE_ID` |
 | Suppression d’un projet | Du matériel créé exactement au même moment peut échapper au contrôle ; pas d’archivage |
-| Comptes | Pas de suppression ni de désactivation ; pas de changement de mot de passe une fois connecté |
+| Comptes | Désactivation sans suppression définitive ; le contrôle du dernier RG vaut pour une seule instance de l’API |
 
 ### Fonctionnalités non disponibles
 

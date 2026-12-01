@@ -73,6 +73,32 @@ Un compte invité qui n'a pas encore choisi de mot de passe doit utiliser son in
 | `VALIDATION_ERROR` | 400 | email ou mot de passe invalide ; le lien reste utilisable |
 | `EMAIL_UNAVAILABLE` | 503 | `AUTH_PASSWORD_RESET_URL` non configurée |
 
+## Vie d'un compte
+
+### Désactivation
+
+`PATCH /api/users/:id/status` (RG, `{"active": false}`) ferme l'accès d'un compte de son théâtre sans l'effacer : sessions révoquées, connexion, renouvellement, invitation, vérification d'email et réinitialisation refusés. `{"active": true}` le rouvre ; les anciennes sessions restent révoquées. `GET /api/users` renvoie `disabled_at`.
+
+- Un compte désactivé reçoit `403 ACCOUNT_DISABLED` à la connexion, seulement si le mot de passe est juste.
+- Un RG ne peut pas désactiver son propre compte (`409 SELF_DEACTIVATION`).
+- Les autorisations hors ligne déjà délivrées restent valables jusqu'à leur expiration.
+
+### Dernier régisseur général
+
+Un théâtre garde toujours un RG actif : retirer ce rôle au dernier, ou le désactiver, renvoie `409 LAST_RG`. Un compte désactivé, invité ou dont l'email reste à vérifier ne compte pas. Le contrôle tient pour des demandes simultanées sur une seule instance de l'API.
+
+### Changement de mot de passe
+
+`POST /api/auth/change-password` (connecté, `current_password`, `new_password`) révoque toutes les sessions, annule un éventuel lien de réinitialisation et renvoie une nouvelle paire de tokens. Un mot de passe actuel incorrect renvoie `400 INVALID_CURRENT_PASSWORD` et compte comme un échec de connexion.
+
+### Limites
+
+| Route | Limite |
+|---|---|
+| `POST /api/users` et `POST /api/users/:id/invitation` | 20 requêtes par minute et par RG, quota commun |
+| `POST /api/users/:id/invitation` | un envoi par minute et par compte |
+| `POST /api/auth/change-password` | 5 requêtes par minute et par utilisateur |
+
 ## Autorisation hors-ligne
 
 Après une connexion en ligne réussie, un client authentifié peut enregistrer un appareil via `POST /api/auth/offline-grants`. L'API renvoie une autorisation signée Ed25519, valable au maximum sept jours, contenant l'utilisateur, le théâtre, le rôle, les modules et l'appareil.
@@ -93,7 +119,9 @@ L'autorisation offline permet l'ouverture contrôlée de la base PouchDB locale.
 | `POST` | `/api/auth/accept-invitation` | public, limité | mot de passe choisi et première paire de tokens |
 | `POST` | `/api/auth/forgot-password` | public, limité | réponse générique |
 | `POST` | `/api/auth/reset-password` | public, limité | mot de passe remplacé, sessions révoquées |
+| `POST` | `/api/auth/change-password` | access token | mot de passe remplacé et nouvelle paire de tokens |
 | `POST` | `/api/users` | RG | compte invité |
+| `PATCH` | `/api/users/:id/status` | RG | compte désactivé ou réactivé |
 | `POST` | `/api/users/:id/invitation` | RG | nouveau lien d'invitation |
 | `POST` | `/api/auth/login` | public, limité | paire access/refresh |
 | `POST` | `/api/auth/refresh` | refresh token | paire renouvelée |
