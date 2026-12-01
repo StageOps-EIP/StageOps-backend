@@ -13,6 +13,8 @@ var (
 	ErrInvalidModule   = errors.New("invalid incident module")
 )
 
+var validModules = map[string]bool{"lighting": true, "audio": true, "stage": true}
+
 var validStatuses = map[string]bool{
 	"open": true, "in-progress": true, "resolved": true, "closed": true,
 }

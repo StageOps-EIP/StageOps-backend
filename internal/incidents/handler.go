@@ -75,7 +75,7 @@ func mapError(c *fiber.Ctx, err error) error {
 	case errors.Is(err, ErrInvalidSeverity):
 		return respondError(c, fiber.StatusBadRequest, "VALIDATION_ERROR", "Sévérité invalide. Valeurs acceptées : low, medium, high, critical.")
 	case errors.Is(err, ErrInvalidModule):
-		return respondError(c, fiber.StatusBadRequest, "VALIDATION_ERROR", "Module invalide. Valeurs acceptées : lighting, audio.")
+		return respondError(c, fiber.StatusBadRequest, "VALIDATION_ERROR", "Module invalide. Valeurs acceptées : lighting, audio, stage.")
 	}
 	var validationError *ValidationError
 	if errors.As(err, &validationError) {

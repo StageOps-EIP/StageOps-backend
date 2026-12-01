@@ -439,3 +439,29 @@ func TestServiceUpdateSeesIncidentResolvedConcurrently(t *testing.T) {
 	assert.Equal(t, []stateChange{{"equipment::hf1", true, false}}, linker.changes,
 		"the state after the write is read again, so the equipment is released")
 }
+
+func TestServiceCreateAcceptsEveryOperationalModule(t *testing.T) {
+	for _, module := range []string{"lighting", "audio", "stage"} {
+		result, err := NewService(&repositoryMock{}, nil, festival, nil).Create(scopedContext(), "project::1", module, Input{
+			Title: "Panne", Description: "Constat", Severity: "low", Date: "2027-06-11",
+		}, "user::1", "plateau")
+
+		require.NoError(t, err, module)
+		assert.Equal(t, module, result.Module)
+	}
+	_, err := NewService(&repositoryMock{}, nil, festival, nil).Create(scopedContext(), "project::1", "video", Input{
+		Title: "Panne", Description: "Constat", Severity: "low", Date: "2027-06-11",
+	}, "user::1", "plateau")
+	assert.ErrorIs(t, err, ErrInvalidModule)
+}
+
+func TestServiceStageIncidentFlagsLinkedEquipment(t *testing.T) {
+	linker := &equipmentMock{known: map[string]bool{"equipment::pont": true}}
+
+	_, err := NewService(&repositoryMock{}, nil, festival, linker).Create(scopedContext(), "project::1", "stage", Input{
+		Title: "Pont bloqué", Description: "Ne descend plus", Severity: "critical", Date: "2027-06-11", EquipmentID: "equipment::pont",
+	}, "user::1", "plateau")
+
+	require.NoError(t, err)
+	assert.Equal(t, []stateChange{{"equipment::pont", false, true}}, linker.changes)
+}
