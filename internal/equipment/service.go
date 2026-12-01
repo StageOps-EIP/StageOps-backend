@@ -39,6 +39,7 @@ type Service struct {
 	repo      Repository
 	auditRepo audit.Repository
 	calendar  ProjectCalendar
+	scopes    scopeLocks
 }
 
 func NewService(repo Repository, auditRepo audit.Repository, calendar ProjectCalendar) *Service {
@@ -97,6 +98,7 @@ func (s *Service) Create(ctx context.Context, projectID, module string, input In
 	if err := s.validateAvailability(ctx, projectID, availableFrom, availableTo); err != nil {
 		return nil, err
 	}
+	defer s.scopes.acquire(projectID, module)()
 	docs, err := s.repo.List(ctx)
 	if err != nil {
 		return nil, err
@@ -152,6 +154,7 @@ func (s *Service) Update(ctx context.Context, projectID, module, id string, patc
 			return nil, err
 		}
 	}
+	defer s.scopes.acquire(projectID, module)()
 	docs, err := s.repo.List(ctx)
 	if err != nil {
 		return nil, err
