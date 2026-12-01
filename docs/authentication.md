@@ -59,6 +59,20 @@ Tant que l'invitation n'est pas acceptée, la connexion est refusée et `GET /ap
 
 Si l'envoi échoue après la création, le compte reste en attente : utiliser le renvoi. Sans `AUTH_INVITATION_URL`, aucun compte n'est créé par cette route. L'inscription publique est indépendante et peut rester désactivée. Le lien porte l'identifiant opaque du compte et un secret aléatoire dont seul le hash est stocké.
 
+## Réinitialisation du mot de passe
+
+1. `POST /api/auth/forgot-password` (`email`) répond toujours `202`, que le compte existe ou non. La recherche et l'envoi se font en arrière-plan ; un échec est seulement journalisé côté serveur.
+2. Un lien à usage unique valable 30 minutes est envoyé. Un même compte ne reçoit pas plus d'un lien par minute, et un nouveau lien remplace le précédent.
+3. `POST /api/auth/reset-password` (`token`, `password`) répond `204`. Le mot de passe est remplacé, le verrouillage levé, l'email considéré comme vérifié et toutes les sessions révoquées. L'utilisateur se reconnecte ensuite.
+
+Un compte invité qui n'a pas encore choisi de mot de passe doit utiliser son invitation. Les autorisations hors ligne déjà délivrées restent valables jusqu'à leur expiration ; révoquer les appareils concernés si le compte a été compromis.
+
+| Code | Statut | Cas |
+|---|---|---|
+| `INVALID_RESET_TOKEN` | 400 | lien invalide, expiré ou déjà utilisé |
+| `VALIDATION_ERROR` | 400 | email ou mot de passe invalide ; le lien reste utilisable |
+| `EMAIL_UNAVAILABLE` | 503 | `AUTH_PASSWORD_RESET_URL` non configurée |
+
 ## Autorisation hors-ligne
 
 Après une connexion en ligne réussie, un client authentifié peut enregistrer un appareil via `POST /api/auth/offline-grants`. L'API renvoie une autorisation signée Ed25519, valable au maximum sept jours, contenant l'utilisateur, le théâtre, le rôle, les modules et l'appareil.
@@ -77,6 +91,8 @@ L'autorisation offline permet l'ouverture contrôlée de la base PouchDB locale.
 | `POST` | `/api/auth/verify-email` | public, limité | première paire de tokens |
 | `POST` | `/api/auth/resend-verification` | public, limité | réponse générique |
 | `POST` | `/api/auth/accept-invitation` | public, limité | mot de passe choisi et première paire de tokens |
+| `POST` | `/api/auth/forgot-password` | public, limité | réponse générique |
+| `POST` | `/api/auth/reset-password` | public, limité | mot de passe remplacé, sessions révoquées |
 | `POST` | `/api/users` | RG | compte invité |
 | `POST` | `/api/users/:id/invitation` | RG | nouveau lien d'invitation |
 | `POST` | `/api/auth/login` | public, limité | paire access/refresh |

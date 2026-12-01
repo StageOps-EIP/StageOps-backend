@@ -18,6 +18,8 @@ type User struct {
 	VerificationExpiresAt     *time.Time `json:"verification_expires_at,omitempty"`
 	InvitationTokenHash       string     `json:"invitation_token_hash,omitempty"`
 	InvitationExpiresAt       *time.Time `json:"invitation_expires_at,omitempty"`
+	PasswordResetTokenHash    string     `json:"password_reset_token_hash,omitempty"`
+	PasswordResetExpiresAt    *time.Time `json:"password_reset_expires_at,omitempty"`
 	FailedAttempts            int        `json:"failed_attempts"`
 	LockedUntil               *time.Time `json:"locked_until,omitempty"`
 	CreatedAt                 time.Time  `json:"created_at"`

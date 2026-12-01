@@ -103,8 +103,10 @@ func run() error {
 	requireEmailVerification := envBool("AUTH_REQUIRE_EMAIL_VERIFICATION", true)
 	var verificationMailer auth.VerificationMailer
 	var invitationMailer auth.InvitationMailer
+	var resetMailer auth.PasswordResetMailer
 	invitationURL := os.Getenv("AUTH_INVITATION_URL")
-	if requireEmailVerification || invitationURL != "" {
+	resetURL := os.Getenv("AUTH_PASSWORD_RESET_URL")
+	if requireEmailVerification || invitationURL != "" || resetURL != "" {
 		smtpPort, err := strconv.Atoi(mustEnv("SMTP_PORT"))
 		if err != nil || smtpPort <= 0 {
 			return fmt.Errorf("SMTP_PORT must be a positive integer")
@@ -117,7 +119,8 @@ func run() error {
 			Host: mustEnv("SMTP_HOST"), Port: smtpPort,
 			Username: os.Getenv("SMTP_USERNAME"), Password: os.Getenv("SMTP_PASSWORD"),
 			From: mustEnv("SMTP_FROM"), VerificationURL: verificationURL, InvitationURL: invitationURL,
-			ImplicitTLS: envBool("SMTP_IMPLICIT_TLS", false),
+			PasswordResetURL: resetURL,
+			ImplicitTLS:      envBool("SMTP_IMPLICIT_TLS", false),
 		})
 		if err != nil {
 			return fmt.Errorf("configuring email delivery: %w", err)
@@ -128,6 +131,9 @@ func run() error {
 		if invitationURL != "" {
 			invitationMailer = mailer
 		}
+		if resetURL != "" {
+			resetMailer = mailer
+		}
 	}
 	authService := auth.NewServiceWithConfig(authRepo, authAuditRepo, auth.ServiceConfig{
 		JWT: jwtConfig, UserIDSecret: mustSecret("USER_ID_SECRET", 32),
@@ -136,7 +142,7 @@ func run() error {
 		Mailer: verificationMailer, RequireEmailVerification: requireEmailVerification,
 		EmailVerificationTTL: 24 * time.Hour,
 		DeviceRepository:     deviceRepo, OfflineSigner: offlineSigner,
-		InvitationMailer: invitationMailer,
+		InvitationMailer: invitationMailer, PasswordResetMailer: resetMailer,
 	})
 	if err := bootstrapAdminFromEnv(authService); err != nil {
 		return err
@@ -202,6 +208,8 @@ func run() error {
 	authGroup.Post("/verify-email", loginLimiter, authHandler.VerifyEmail)
 	authGroup.Post("/resend-verification", loginLimiter, authHandler.ResendVerification)
 	authGroup.Post("/accept-invitation", loginLimiter, authHandler.AcceptInvitation)
+	authGroup.Post("/forgot-password", loginLimiter, authHandler.ForgotPassword)
+	authGroup.Post("/reset-password", loginLimiter, authHandler.ResetPassword)
 	authGroup.Get("/me", authenticate, authHandler.Me)
 	authGroup.Post("/logout-all", authenticate, authHandler.LogoutAll)
 	authGroup.Get("/devices", authenticate, authHandler.ListDevices)

@@ -62,6 +62,8 @@ type AuthService interface {
 	InviteUser(ctx context.Context, input InviteInput, authorID, authorRole string) (*UserPublic, error)
 	ResendInvitation(ctx context.Context, targetID, authorID, authorRole string) (*UserPublic, error)
 	AcceptInvitation(ctx context.Context, token, password string) (*TokenPair, error)
+	RequestPasswordReset(ctx context.Context, email string) error
+	ResetPassword(ctx context.Context, token, password string) error
 }
 
 // Service implements AuthService with a UserRepository and a JWT secret.
@@ -79,6 +81,8 @@ type Service struct {
 	devices             DeviceRepository
 	offlineSigner       *OfflineSigner
 	invitationMailer    InvitationMailer
+	resetMailer         PasswordResetMailer
+	runAsync            func(func())
 }
 
 // ServiceConfig contains security-sensitive auth configuration.
@@ -95,6 +99,8 @@ type ServiceConfig struct {
 	OfflineSigner            *OfflineSigner
 	// InvitationMailer may be nil: inviting users is then unavailable.
 	InvitationMailer InvitationMailer
+	// PasswordResetMailer may be nil: resetting a password is then unavailable.
+	PasswordResetMailer PasswordResetMailer
 }
 
 // NewService creates a new Service. auditRepo may be nil to disable audit logging.
@@ -121,7 +127,8 @@ func NewServiceWithConfig(repo UserRepository, auditRepo audit.Repository, cfg S
 		mailer: cfg.Mailer, requireVerification: cfg.RequireEmailVerification,
 		verificationTTL: cfg.EmailVerificationTTL,
 		devices:         cfg.DeviceRepository, offlineSigner: cfg.OfflineSigner,
-		invitationMailer: cfg.InvitationMailer,
+		invitationMailer: cfg.InvitationMailer, resetMailer: cfg.PasswordResetMailer,
+		runAsync: func(task func()) { go task() },
 	}
 }
 

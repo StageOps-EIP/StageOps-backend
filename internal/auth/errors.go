@@ -16,6 +16,7 @@ var (
 	ErrDeviceNotFound       = errors.New("device not found")
 	ErrInvalidInvitation    = errors.New("invalid invitation token")
 	ErrInvitationNotPending = errors.New("invitation is not pending")
+	ErrInvalidPasswordReset = errors.New("invalid password reset token")
 	ErrEmailUnavailable     = errors.New("email delivery unavailable")
 )
 
