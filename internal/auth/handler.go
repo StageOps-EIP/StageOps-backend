@@ -325,6 +325,8 @@ func mapServiceError(c *fiber.Ctx, err error) error {
 		return respondError(c, fiber.StatusBadRequest, "INVALID_VERIFICATION_TOKEN", "Lien de vérification invalide ou expiré.")
 	case errors.Is(err, ErrInvalidInvitation):
 		return respondError(c, fiber.StatusBadRequest, "INVALID_INVITATION_TOKEN", "Invitation invalide ou expirée.")
+	case errors.Is(err, ErrInvalidPasswordReset):
+		return respondError(c, fiber.StatusBadRequest, "INVALID_RESET_TOKEN", "Lien de réinitialisation invalide ou expiré.")
 	case errors.Is(err, ErrInvitationNotPending):
 		return respondError(c, fiber.StatusConflict, "INVITATION_NOT_PENDING", "Ce compte est déjà activé.")
 	case errors.Is(err, ErrEmailUnavailable):

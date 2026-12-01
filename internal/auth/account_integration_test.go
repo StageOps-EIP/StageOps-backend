@@ -80,3 +80,27 @@ func TestCouchDBInvitationIsAcceptedOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, tokens.RefreshToken)
 }
+
+func TestCouchDBPasswordResetRevokesSessions(t *testing.T) {
+	users, sessions := newAccountStore(t)
+	mails := &outbox{}
+	service := NewServiceWithConfig(users, nil, ServiceConfig{
+		JWT:          JWTConfig{Secret: "integration-jwt-secret-at-least-32-characters", Issuer: "integration", Audience: "clients", TTL: time.Minute},
+		UserIDSecret: "integration-user-id-secret-at-least-32-characters", RegistrationTheatreID: "theatre::default",
+		SessionRepository: sessions, PasswordResetMailer: mails,
+	})
+	service.runAsync = func(task func()) { task() }
+	opened, err := service.Register(context.Background(), "son@example.com", oldTestPassword)
+	require.NoError(t, err)
+
+	require.NoError(t, service.RequestPasswordReset(context.Background(), "son@example.com"))
+	require.NoError(t, service.ResetPassword(context.Background(), mails.lastToken(t), validTestPassword))
+
+	_, err = service.Refresh(context.Background(), opened.RefreshToken)
+	assert.ErrorIs(t, err, ErrInvalidRefresh, "sessions opened before the reset are revoked")
+	assert.ErrorIs(t, service.ResetPassword(context.Background(), mails.lastToken(t), validTestPassword), ErrInvalidPasswordReset)
+	_, err = service.Login(context.Background(), "son@example.com", oldTestPassword)
+	assert.ErrorIs(t, err, ErrInvalidCredentials)
+	_, err = service.Login(context.Background(), "son@example.com", validTestPassword)
+	assert.NoError(t, err)
+}

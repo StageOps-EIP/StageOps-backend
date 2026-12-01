@@ -24,15 +24,16 @@ type VerificationMailer interface {
 // SMTPConfig contains the SMTP connection and the public pages linked in emails.
 // A page left empty disables the matching email.
 type SMTPConfig struct {
-	Host            string
-	Port            int
-	Username        string
-	Password        string
-	From            string
-	VerificationURL string
-	InvitationURL   string
-	ImplicitTLS     bool
-	Timeout         time.Duration
+	Host             string
+	Port             int
+	Username         string
+	Password         string
+	From             string
+	VerificationURL  string
+	InvitationURL    string
+	PasswordResetURL string
+	ImplicitTLS      bool
+	Timeout          time.Duration
 }
 
 // SMTPMailer sends verification emails over mandatory TLS.
@@ -42,7 +43,7 @@ type SMTPMailer struct {
 
 // NewSMTPMailer validates SMTP configuration and creates a mailer.
 func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
-	if cfg.Host == "" || cfg.Port <= 0 || cfg.From == "" || (cfg.VerificationURL == "" && cfg.InvitationURL == "") {
+	if cfg.Host == "" || cfg.Port <= 0 || cfg.From == "" || (cfg.VerificationURL == "" && cfg.InvitationURL == "" && cfg.PasswordResetURL == "") {
 		return nil, fmt.Errorf("incomplete SMTP configuration")
 	}
 	if strings.ContainsAny(cfg.Host+cfg.From+cfg.Username, "\r\n") {
@@ -52,7 +53,10 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 	if err != nil || fromAddress.Address != cfg.From {
 		return nil, fmt.Errorf("SMTP sender must be a plain email address")
 	}
-	for name, page := range map[string]string{"verification": cfg.VerificationURL, "invitation": cfg.InvitationURL} {
+	pages := map[string]string{
+		"verification": cfg.VerificationURL, "invitation": cfg.InvitationURL, "password reset": cfg.PasswordResetURL,
+	}
+	for name, page := range pages {
 		if err := validatePageURL(name, page); err != nil {
 			return nil, err
 		}
@@ -84,6 +88,12 @@ func (m *SMTPMailer) SendVerification(ctx context.Context, to, token string) err
 func (m *SMTPMailer) SendInvitation(ctx context.Context, to, token string) error {
 	return m.sendLink(ctx, to, token, m.cfg.InvitationURL,
 		"Votre invitation StageOps", "Un compte StageOps a été créé pour vous. Choisissez votre mot de passe :")
+}
+
+// SendPasswordReset sends the link used to choose a new password.
+func (m *SMTPMailer) SendPasswordReset(ctx context.Context, to, token string) error {
+	return m.sendLink(ctx, to, token, m.cfg.PasswordResetURL,
+		"Votre mot de passe StageOps", "Choisissez un nouveau mot de passe StageOps :")
 }
 
 // sendLink puts the token in the URL fragment so that it never reaches the logs
