@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -267,4 +268,12 @@ func validProject() *Project {
 		CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		UpdatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
+}
+
+func TestErrNotFoundIsRecognizableFromOtherPackages(t *testing.T) {
+	var missing interface{ NotFound() bool }
+
+	assert.ErrorAs(t, fmt.Errorf("loading: %w", ErrNotFound), &missing)
+	assert.True(t, missing.NotFound())
+	assert.ErrorIs(t, fmt.Errorf("loading: %w", ErrNotFound), ErrNotFound)
 }

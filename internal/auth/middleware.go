@@ -17,6 +17,7 @@ type ModuleChecker interface {
 }
 
 // ProjectModuleChecker resolves the active state of a module for one project.
+// An error with a NotFound method returning true means the project is unknown.
 type ProjectModuleChecker interface {
 	IsModuleActive(ctx context.Context, projectID, moduleName string) (bool, error)
 }
@@ -127,6 +128,10 @@ func RequireProjectModule(moduleName string, checker ProjectModuleChecker) fiber
 			return respondError(c, fiber.StatusUnauthorized, "UNAUTHORIZED", "Authentification requise.")
 		}
 
+		if !isOperationalModule(targetModule) {
+			return respondError(c, fiber.StatusBadRequest, "VALIDATION_ERROR", "Module inconnu.")
+		}
+
 		if role != RoleRG && !hasAssignedModule(c.Locals("assigned_modules"), targetModule) {
 			return respondError(c, fiber.StatusForbidden, "FORBIDDEN", "Accès refusé : module non attribué.")
 		}
@@ -140,6 +145,10 @@ func RequireProjectModule(moduleName string, checker ProjectModuleChecker) fiber
 			return respondError(c, fiber.StatusBadRequest, "VALIDATION_ERROR", "Identifiant projet manquant.")
 		}
 		active, err := checker.IsModuleActive(c.UserContext(), projectID, targetModule)
+		var missing interface{ NotFound() bool }
+		if errors.As(err, &missing) && missing.NotFound() {
+			return respondError(c, fiber.StatusNotFound, "NOT_FOUND", "Projet introuvable.")
+		}
 		if err != nil {
 			return respondError(c, fiber.StatusInternalServerError, "INTERNAL_ERROR", "Impossible de vérifier l'état du module du projet.")
 		}
@@ -174,6 +183,15 @@ func normalizeModuleName(name string) string {
 		return RolePlateau
 	default:
 		return strings.ToLower(name)
+	}
+}
+
+func isOperationalModule(name string) bool {
+	switch normalizeModuleName(name) {
+	case RoleLumiere, RoleSon, RolePlateau:
+		return true
+	default:
+		return false
 	}
 }
 

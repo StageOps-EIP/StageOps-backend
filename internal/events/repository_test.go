@@ -29,7 +29,7 @@ func TestRepositoryRejectsForeignDocumentOnUpdate(t *testing.T) {
 	defer server.Close()
 
 	repository := NewRepository(couch.Config{BaseURL: server.URL, DB: "stageops"})
-	_, err := repository.Update(context.Background(), "user::1", &Input{Title: "Invalid target"})
+	_, err := repository.Update(context.Background(), "user::1", func(*Input) error { return nil })
 
 	assert.ErrorIs(t, err, ErrNotFound)
 	assert.False(t, writeCalled)

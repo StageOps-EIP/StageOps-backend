@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stageops/backend/internal/couch"
@@ -48,38 +49,31 @@ func (r *Repository) Create(ctx context.Context, input *Input) (*Member, error) 
 	if err != nil {
 		return nil, err
 	}
-	d := &doc{
-		ID:          id,
-		Type:        docType,
-		TheatreID:   theatreID,
-		Name:        input.Name,
-		Role:        input.Role,
-		Avatar:      input.Avatar,
-		Email:       input.Email,
-		Phone:       input.Phone,
-		Permissions: nilToEmpty(input.Permissions),
-	}
-
+	now := time.Now().UTC()
+	d := &doc{ID: id, Type: docType, TheatreID: theatreID, CreatedAt: now, UpdatedAt: now}
+	d.apply(input)
 	if err := r.db.PutDoc(ctx, id, d); err != nil {
 		return nil, fmt.Errorf("creating member: %w", err)
 	}
 	return toPublic(d), nil
 }
 
-func (r *Repository) Update(ctx context.Context, id string, input *Input) (*Member, error) {
+// Update applies change to the stored member and saves it at the revision read.
+func (r *Repository) Update(ctx context.Context, id string, change func(*Input) error) (*Member, error) {
 	current, err := r.findDocByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-
-	current.Name = input.Name
-	current.Role = input.Role
-	current.Avatar = input.Avatar
-	current.Email = input.Email
-	current.Phone = input.Phone
-	current.Permissions = nilToEmpty(input.Permissions)
-
+	input := current.input()
+	if err := change(input); err != nil {
+		return nil, err
+	}
+	current.apply(input)
+	current.UpdatedAt = time.Now().UTC()
 	if err := r.db.PutDoc(ctx, id, current); err != nil {
+		if errors.Is(err, couch.ErrConflict) {
+			return nil, ErrConflict
+		}
 		return nil, fmt.Errorf("updating member: %w", err)
 	}
 	return toPublic(current), nil
@@ -94,6 +88,9 @@ func (r *Repository) Delete(ctx context.Context, id string) error {
 	if err := r.db.DeleteDoc(ctx, id, current.Rev); err != nil {
 		if errors.Is(err, couch.ErrNotFound) {
 			return ErrNotFound
+		}
+		if errors.Is(err, couch.ErrConflict) {
+			return ErrConflict
 		}
 		return fmt.Errorf("deleting member: %w", err)
 	}

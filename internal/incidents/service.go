@@ -326,7 +326,7 @@ func validateScope(projectID, module string) error {
 	if projectID == "" {
 		return &ValidationError{Message: "Identifiant projet manquant."}
 	}
-	if module != "lighting" && module != "audio" {
+	if !validModules[module] {
 		return ErrInvalidModule
 	}
 	return nil

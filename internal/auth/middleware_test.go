@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -461,4 +462,41 @@ func TestRequireModuleActive_CheckerError_InternalError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPatch, "/resource", nil)
 	resp, _ := app.Test(req)
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+}
+
+type missingProjectError struct{}
+
+func (missingProjectError) Error() string  { return "project not found" }
+func (missingProjectError) NotFound() bool { return true }
+
+type failingProjectChecker struct{ err error }
+
+func (f failingProjectChecker) IsModuleActive(context.Context, string, string) (bool, error) {
+	return false, f.err
+}
+
+func TestRequireProjectModuleMapsCheckerErrors(t *testing.T) {
+	cases := map[string]struct {
+		err    error
+		module string
+		status int
+	}{
+		"unknown project": {fmt.Errorf("loading: %w", missingProjectError{}), "lighting", http.StatusNotFound},
+		"storage failure": {errors.New("couchdb down"), "lighting", http.StatusInternalServerError},
+		"unknown module":  {nil, "video", http.StatusBadRequest},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			app := fiber.New()
+			app.Post("/projects/:projectId/:module", func(c *fiber.Ctx) error {
+				c.Locals("role", RoleRG)
+				return c.Next()
+			}, RequireProjectModule("", failingProjectChecker{tc.err}))
+
+			response, err := app.Test(httptest.NewRequest(http.MethodPost, "/projects/project::1/"+tc.module, nil))
+
+			assert.NoError(t, err)
+			assert.Equal(t, tc.status, response.StatusCode)
+		})
+	}
 }

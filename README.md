@@ -49,7 +49,7 @@ Le backend est développé en **Go avec Fiber** et utilise **CouchDB** pour la p
 | Autorisations | Rôles techniques, attribution de plusieurs modules et contrôle des opérations selon la configuration du projet. |
 | Projets | Création, consultation, modification et suppression ; lieu, dates et activation des modules lumière, son et plateau. |
 | Matériel | Inventaire par projet et module, état, positions 3D, période de disponibilité, adressage DMX et détection des chevauchements de canaux. |
-| Incidents | Suivi par projet pour la lumière et le son, gravité, statut, jour d’exploitation, matériel associé et mise à jour automatique de son état. |
+| Incidents | Suivi par projet pour la lumière, le son et le plateau, gravité, statut, jour d’exploitation, matériel associé et mise à jour automatique de son état. |
 | Événements et équipes | Gestion des événements opérationnels et des fiches des membres d’équipe. |
 | Isolation par théâtre | Utilisateurs, sessions et données métier rattachés à un `theatre_id` ; requêtes et cache des modules séparés par théâtre. |
 | Appareils et hors ligne | Enregistrement et révocation des appareils, autorisations locales signées Ed25519 et publication des clés publiques. |
@@ -447,7 +447,7 @@ Un utilisateur possède un rôle et peut recevoir plusieurs modules dans `assign
 | Utilisateurs, modules du théâtre | Lecture et modification | Aucun accès |
 | Projets | Lecture, création, modification, suppression | Lecture |
 | Matériel (`lighting`, `audio`, `stage`) | Lecture ; écriture si le module est actif dans le projet | Idem, sur les modules attribués seulement |
-| Incidents (`lighting`, `audio`) | Lecture ; écriture si le module est actif dans le projet | Idem, sur les modules attribués seulement |
+| Incidents (`lighting`, `audio`, `stage`) | Lecture ; écriture si le module est actif dans le projet | Idem, sur les modules attribués seulement |
 | Événements | Lecture, création, modification, suppression | Lecture, création, modification |
 | Équipe | Lecture, création, modification, suppression | Lecture |
 | Son compte, ses sessions, ses appareils | Oui | Oui |
@@ -459,7 +459,7 @@ L’accès au matériel et aux incidents dépend des **modules attribués**, pas
 - Le RG gère les projets, les rôles, les attributions et la configuration des modules de son théâtre.
 - Pour accéder au matériel ou aux incidents d’un module, un technicien doit avoir ce module attribué. Le RG peut accéder à tous les modules.
 - Les créations, modifications et suppressions de matériel ou d’incidents nécessitent aussi que le module soit actif **dans le projet**, y compris pour le RG. La lecture reste possible pour un utilisateur autorisé lorsque ce module est désactivé.
-- Le matériel prend en charge `lighting`, `audio` et `stage`. Les incidents prennent en charge `lighting` et `audio`.
+- Le matériel et les incidents prennent en charge `lighting`, `audio` et `stage`.
 - Le théâtre de la requête provient de l’identité authentifiée. Un client ne choisit pas son théâtre en ajoutant un `theatre_id` dans un payload métier.
 
 Les routes `/api/modules/` enregistrent l’état des modules au niveau du théâtre, mais **aucune route métier ne le vérifie aujourd’hui**. Seule la configuration `modules_config` de chaque projet autorise ou bloque les écritures de matériel et d’incidents.
@@ -605,10 +605,10 @@ Les champs marqués **requis** le sont à la création. Les horodatages sont en 
 | Projet | Conservé | Sans objet : tous les champs sont requis |
 | Matériel | Conservé | `""` pour `qr_code`, `location`, `zone`, `responsible_person`, `notes`, `available_from`, `available_to` ; `{"dmx_universe":null,"dmx_address":null}` pour le DMX |
 | Incident | Conservé | `{"equipment_id":""}` détache le matériel ; `[]` vide `images` ; `""` vide `resolution_notes` |
-| Événement, membre d’équipe | **Remplacement complet** : renvoyer tous les champs | Omettre le champ |
+| Événement, membre d’équipe | Conservé | `""` ou `[]` pour un champ facultatif |
 
-- Pour le matériel et les incidents, `null` équivaut à un champ absent, sauf pour `dmx_universe` et `dmx_address`. Un corps `{}` n’écrit rien.
-- Un `status` vide est ignoré pour le matériel, mais remet un incident à `open`.
+- `null` équivaut à un champ absent, sauf pour `dmx_universe` et `dmx_address`. Un corps `{}` n’écrit rien, sauf pour un projet, dont `updated_at` change.
+- Un `status` vide est ignoré pour le matériel et les événements, mais remet un incident à `open`.
 - L’objet fusionné est validé en entier : changer seulement l’univers DMX peut entrer en conflit avec l’adresse enregistrée.
 
 ## Réponses et erreurs
@@ -634,7 +634,7 @@ Les lectures et mises à jour réussies renvoient généralement `200`, les cré
 | `409` | Email ou nom déjà utilisé, invitation déjà acceptée, conflit de révision CouchDB ou chevauchement DMX. |
 | `413` | Corps de requête trop volumineux. |
 | `429` | Limite de requêtes atteinte ou compte temporairement verrouillé. |
-| `500` | Erreur interne lors du traitement (voir aussi les [limites connues](#limites-connues-et-travaux-restants)). |
+| `500` | Erreur interne lors du traitement. |
 | `503` | Vérification des sessions/autorisations ou envoi d’emails indisponible, ou CouchDB indisponible sur la route de disponibilité. |
 
 ### Codes d’erreur
@@ -658,7 +658,7 @@ Les lectures et mises à jour réussies renvoient généralement `200`, les cré
 | `DUPLICATE_NAME` | `409` | Nom de matériel déjà utilisé dans le module |
 | `DMX_CONFLICT` | `409` | Plage DMX déjà occupée |
 | `INVITATION_NOT_PENDING` | `409` | Renvoi demandé pour un compte déjà activé |
-| `CONFLICT` | `409` | Projet, matériel, incident ou compte modifié entre-temps ; relire puis réessayer |
+| `CONFLICT` | `409` | Projet, matériel, incident, événement, membre d’équipe ou compte modifié entre-temps ; relire puis réessayer |
 | `PAYLOAD_TOO_LARGE` | `413` | Corps de plus de 2 Mio |
 | `RATE_LIMIT_EXCEEDED` | `429` | Trop de requêtes depuis cette adresse IP |
 | `ACCOUNT_LOCKED` | `429` | 5 échecs de connexion ; compte bloqué 15 minutes |
@@ -737,8 +737,9 @@ Les actions sensibles créent un document `audit::<uuid>` avec l’action, l’a
 | Projets | `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_DELETED` | `COUCHDB_DB` |
 | Matériel | `EQUIPMENT_CREATED`, `MATERIAL_UPDATED`, `EQUIPMENT_DELETED` | `COUCHDB_DB` |
 | Incidents | `INCIDENT_REPORTED`, `INCIDENT_UPDATED`, `INCIDENT_DELETED` | `COUCHDB_DB` |
+| Événements et équipe | `EVENT_CREATED`, `EVENT_UPDATED`, `EVENT_DELETED`, `MEMBER_CREATED`, `MEMBER_UPDATED`, `MEMBER_DELETED` | `COUCHDB_DB` |
 
-L’écriture est faite au mieux : un échec d’audit ne bloque pas l’opération. Aucune route ne permet de lire l’audit ; les événements opérationnels et l’équipe ne sont pas audités.
+L’écriture est faite au mieux : un échec d’audit ne bloque pas l’opération. Aucune route ne permet de lire l’audit.
 
 ## Configuration
 
@@ -914,8 +915,6 @@ La procédure détaillée, les prérequis du VPS et les mécanismes de restaurat
 | Inscription introuvable | Vérifier `ALLOW_PUBLIC_REGISTRATION`. La route n’est pas enregistrée lorsque cette option vaut `false`. |
 | Impossible de créer un projet après inscription | Le compte créé est `plateau`. Utiliser le RG initial pour gérer les projets et les droits. |
 | `EMAIL_NOT_VERIFIED` | Confirmer l’email ; en développement uniquement, `.env.example` désactive cette exigence. |
-| `500` en écrivant dans un projet | Vérifier l’identifiant du projet et le nom du module dans l’URL (voir les [limites connues](#limites-connues-et-travaux-restants)). |
-| Champs effacés après un `PATCH` d’événement ou d’équipe | Renvoyer l’objet complet (voir [Modifications](#modifications-patch)). |
 | `EMAIL_UNAVAILABLE` | Renseigner `AUTH_INVITATION_URL` ou `AUTH_PASSWORD_RESET_URL` et SMTP ; sinon, chercher l’échec d’envoi dans les logs du backend. |
 | Invitation non reçue | Corriger SMTP, puis `POST /api/users/:id/invitation` ; l’identifiant est dans `GET /api/users`. |
 | Aucun email de réinitialisation | Vérifier que le compte est activé, attendre une minute entre deux demandes et consulter les logs : un échec d’envoi n’est pas signalé au client. |
@@ -931,13 +930,9 @@ La procédure détaillée, les prérequis du VPS et les mécanismes de restaurat
 
 | Sujet | Comportement actuel |
 | --- | --- |
-| Écriture dans un projet ou un module inconnu | `500` au lieu de `404` ou `400` |
-| Conflit de révision sur un événement ou un membre d’équipe | `500` au lieu de `409` |
-| Unicité du nom et conflit DMX | Vérifiés avant l’écriture : deux requêtes simultanées peuvent passer |
+| Unicité du nom et conflit DMX | Garantis pour une seule instance de l’API ; plusieurs instances demanderaient un verrou partagé |
 | `/api/modules/` | L’état du théâtre ne bloque aucune opération |
-| Incidents plateau | Le module `stage` est refusé |
 | Suppression d’un projet | Son matériel et ses incidents ne sont pas supprimés |
-| Événements et équipe | `PATCH` remplace tout ; pas de `created_at` ni `updated_at`, pas d’audit |
 | Comptes | Pas de suppression ni de désactivation ; pas de changement de mot de passe une fois connecté |
 
 ### Fonctionnalités non disponibles

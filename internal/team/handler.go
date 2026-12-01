@@ -39,7 +39,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		return respondError(c, fiber.StatusBadRequest, "VALIDATION_ERROR", "Corps de requête invalide.")
 	}
 
-	item, err := h.service.Create(c.UserContext(), &input)
+	item, err := h.service.Create(c.UserContext(), &input, local(c, "user_id"), local(c, "role"))
 	if err != nil {
 		return mapError(c, err)
 	}
@@ -47,12 +47,12 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 }
 
 func (h *Handler) Update(c *fiber.Ctx) error {
-	var input Input
+	var input UpdateInput
 	if err := c.BodyParser(&input); err != nil {
 		return respondError(c, fiber.StatusBadRequest, "VALIDATION_ERROR", "Corps de requête invalide.")
 	}
 
-	item, err := h.service.Update(c.UserContext(), c.Params("id"), &input)
+	item, err := h.service.Update(c.UserContext(), c.Params("id"), input, local(c, "user_id"), local(c, "role"))
 	if err != nil {
 		return mapError(c, err)
 	}
@@ -60,13 +60,21 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 }
 
 func (h *Handler) Delete(c *fiber.Ctx) error {
-	if err := h.service.Delete(c.UserContext(), c.Params("id")); err != nil {
+	if err := h.service.Delete(c.UserContext(), c.Params("id"), local(c, "user_id"), local(c, "role")); err != nil {
 		return mapError(c, err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+func local(c *fiber.Ctx, key string) string {
+	value, _ := c.Locals(key).(string)
+	return value
+}
+
 func mapError(c *fiber.Ctx, err error) error {
+	if errors.Is(err, ErrConflict) {
+		return respondError(c, fiber.StatusConflict, "CONFLICT", "Le membre a été modifié par une autre requête.")
+	}
 	if errors.Is(err, ErrNotFound) {
 		return respondError(c, fiber.StatusNotFound, "NOT_FOUND", "Membre introuvable.")
 	}
