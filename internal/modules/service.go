@@ -3,6 +3,7 @@ package modules
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -88,7 +89,8 @@ func (s *Service) Toggle(ctx context.Context, name, authorID, authorRole string)
 	}, nil
 }
 
-// IsActive checks whether a module is active, using the cache first.
+// IsActive checks whether a module is active, using the cache first. A theatre
+// that never stored a setting for a known module has it active.
 func (s *Service) IsActive(ctx context.Context, name string) (bool, error) {
 	cacheKey, err := moduleCacheKey(ctx, name)
 	if err != nil {
@@ -99,6 +101,10 @@ func (s *Service) IsActive(ctx context.Context, name string) (bool, error) {
 	}
 
 	mod, err := s.repo.GetByName(ctx, name)
+	if errors.Is(err, ErrModuleNotFound) && IsValidModuleName(name) {
+		s.cache.Set(cacheKey, true)
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}

@@ -236,7 +236,7 @@ func run() error {
 	projectsGroup.Patch("/:id", auth.RequireRole(auth.RoleRG), projectHandler.Update)
 	projectsGroup.Delete("/:id", auth.RequireRole(auth.RoleRG), projectHandler.Delete)
 
-	equipmentGroup := api.Group("/projects/:projectId/equipment/:module", authenticate, auth.RequireProjectModule("", projectService))
+	equipmentGroup := api.Group("/projects/:projectId/equipment/:module", authenticate, auth.RequireProjectModule("", projectService, moduleService))
 	equipmentGroup.Get("/", equipmentHandler.List)
 	equipmentGroup.Post("/", equipmentHandler.Create)
 	equipmentGroup.Get("/:id", equipmentHandler.Get)
@@ -250,7 +250,7 @@ func run() error {
 	eventsGroup.Patch("/:id", eventsHandler.Update)
 	eventsGroup.Delete("/:id", auth.RequireRole(auth.RoleRG), eventsHandler.Delete)
 
-	incidentsGroup := api.Group("/projects/:projectId/incidents/:module", authenticate, auth.RequireProjectModule("", projectService))
+	incidentsGroup := api.Group("/projects/:projectId/incidents/:module", authenticate, auth.RequireProjectModule("", projectService, moduleService))
 	incidentsGroup.Get("/", incidentsHandler.List)
 	incidentsGroup.Post("/", incidentsHandler.Create)
 	incidentsGroup.Get("/:id", incidentsHandler.Get)
