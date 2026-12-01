@@ -164,9 +164,9 @@ func run() error {
 
 	equipmentService := equipment.NewService(equipment.NewRepository(sharedCouchCfg), auditRepo, projectService)
 	equipmentHandler := equipment.NewHandler(equipmentService)
-	eventsHandler := events.NewHandler(events.NewService(events.NewRepository(sharedCouchCfg)))
+	eventsHandler := events.NewHandler(events.NewService(events.NewRepository(sharedCouchCfg), auditRepo))
 	incidentsHandler := incidents.NewHandler(incidents.NewService(incidents.NewRepository(sharedCouchCfg), auditRepo, projectService, equipmentService))
-	teamHandler := team.NewHandler(team.NewService(team.NewRepository(sharedCouchCfg)))
+	teamHandler := team.NewHandler(team.NewService(team.NewRepository(sharedCouchCfg), auditRepo))
 
 	rateLimitResponse := func(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
