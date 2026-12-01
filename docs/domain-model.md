@@ -46,7 +46,7 @@ projet reste modifiable.
 
 ## Incident (`type: "incident"`)
 
-Route : `/api/projects/:projectId/incidents/:module` avec `module` ∈ `lighting`, `audio`.
+Route : `/api/projects/:projectId/incidents/:module` avec `module` ∈ `lighting`, `audio`, `stage`.
 
 | Champ | Description |
 |---|---|
@@ -85,3 +85,24 @@ La mise à jour du matériel est tracée dans l'audit (`MATERIAL_UPDATED`). Elle
 faite au mieux après l'enregistrement de l'incident : les incidents sont relus
 après l'écriture, un conflit CouchDB sur le matériel est rejoué (3 tentatives),
 et en cas d'échec l'erreur est journalisée et l'incident reste enregistré.
+
+## Événement (`type: "event"`) et membre d'équipe (`type: "member"`)
+
+Routes : `/api/events` et `/api/team`.
+
+| Document | Champs |
+|---|---|
+| Événement | `title` obligatoire ; `startDate`, `endDate`, `venue`, `stage`, `checklistProgress`, `equipmentIds`, `teamMembers` ; `status` ∈ `planning` (défaut), `setup`, `running`, `strike`, `completed` |
+| Membre | `name` et `email` obligatoires ; `role`, `avatar`, `phone`, `permissions` |
+| Les deux | `created_at`, `updated_at` : horodatage serveur, absent des documents créés avant son ajout |
+
+Les champs omis lors d'un `PATCH` conservent leur valeur, `null` équivaut à un champ
+omis et `{}` n'écrit rien. Une chaîne ou une liste vide efface un champ facultatif ;
+un `status` vide est ignoré. Un conflit de révision renvoie `409 CONFLICT`. Les
+créations, modifications et suppressions sont auditées, sans donnée personnelle.
+
+## Unicité du matériel
+
+L'unicité du nom et l'absence de chevauchement DMX sont vérifiées sous un verrou par
+projet et module, propre au processus de l'API. Plusieurs instances de l'API
+demanderaient un verrou partagé.
