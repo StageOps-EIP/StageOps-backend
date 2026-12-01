@@ -159,13 +159,15 @@ func run() error {
 	})
 	moduleService := modules.NewService(moduleRepo, modules.NewCache(), auditRepo)
 	moduleHandler := modules.NewHandler(moduleService)
-	projectService := projects.NewService(projects.NewCouchDBRepository(sharedCouchCfg), auditRepo)
+	equipmentRepo := equipment.NewRepository(sharedCouchCfg)
+	incidentsRepo := incidents.NewRepository(sharedCouchCfg)
+	projectService := projects.NewService(projects.NewCouchDBRepository(sharedCouchCfg), auditRepo, equipmentRepo, incidentsRepo)
 	projectHandler := projects.NewHandler(projectService)
 
-	equipmentService := equipment.NewService(equipment.NewRepository(sharedCouchCfg), auditRepo, projectService)
+	equipmentService := equipment.NewService(equipmentRepo, auditRepo, projectService)
 	equipmentHandler := equipment.NewHandler(equipmentService)
 	eventsHandler := events.NewHandler(events.NewService(events.NewRepository(sharedCouchCfg), auditRepo))
-	incidentsHandler := incidents.NewHandler(incidents.NewService(incidents.NewRepository(sharedCouchCfg), auditRepo, projectService, equipmentService))
+	incidentsHandler := incidents.NewHandler(incidents.NewService(incidentsRepo, auditRepo, projectService, equipmentService))
 	teamHandler := team.NewHandler(team.NewService(team.NewRepository(sharedCouchCfg), auditRepo))
 
 	rateLimitResponse := func(c *fiber.Ctx) error {

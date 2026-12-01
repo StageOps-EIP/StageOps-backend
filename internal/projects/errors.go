@@ -5,6 +5,7 @@ import "errors"
 var (
 	ErrNotFound error = notFoundError{}
 	ErrConflict       = errors.New("project revision conflict")
+	ErrNotEmpty       = errors.New("project still has content")
 )
 
 // notFoundError lets other packages recognize a missing project through its

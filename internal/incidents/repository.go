@@ -103,3 +103,17 @@ func mapRepositoryError(err error, operation string) error {
 		return fmt.Errorf("%s: %w", operation, err)
 	}
 }
+
+// HasProjectContent reports whether the project still holds incidents.
+func (r *CouchDBRepository) HasProjectContent(ctx context.Context, projectID string) (bool, error) {
+	docs, err := r.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range docs {
+		if item.ProjectID == projectID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
