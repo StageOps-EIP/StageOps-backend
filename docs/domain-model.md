@@ -68,6 +68,11 @@ qui dépasse minuit) : le client l'envoie toujours à la création. La date n'es
 validée contre les dates du projet qu'à la création ou lorsqu'elle change ; un
 incident dont le jour est hors des dates du projet reste modifiable et clôturable.
 
+Les champs omis lors d’un `PATCH` conservent leur valeur. Une résolution
+peut envoyer uniquement `{"status":"resolved"}`. Pour détacher le matériel,
+envoyer `{"equipment_id":""}`. Un tableau `images` vide supprime les images.
+Un champ JSON à `null` est traité comme un champ omis.
+
 ### Statut du matériel lié
 
 Même règle que le workspace Web (`StageOps_Web/src/domain/workspace.ts`) :
