@@ -12,7 +12,11 @@ Les dates « jour » sont au format `YYYY-MM-DD` ; les horodatages sont en RFC 3
 | `start_date`, `end_date` | Obligatoires, `end_date >= start_date` ; bornes inclusives des jours d'exploitation |
 | `modules_config` | `{ "lighting", "audio", "stage" }` ; tous actifs si absent à la création |
 
-Création, modification et suppression sont réservées au rôle `rg`.
+Création, modification et suppression sont réservées au rôle `rg`. Un projet qui contient
+encore du matériel ou des incidents ne peut pas être supprimé (`409 PROJECT_NOT_EMPTY`).
+
+Les écritures de matériel et d'incidents demandent que le module soit actif dans le projet
+et dans le théâtre (`/api/modules`). Sans réglage du théâtre, le module est actif.
 
 ## Matériel (`type: "equipment"`)
 

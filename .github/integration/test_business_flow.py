@@ -71,6 +71,14 @@ class BusinessFlow(unittest.TestCase):
         self.request("PATCH", f"/users/{technician_id}/modules", 200, token=admin,
                      payload={"assigned_modules": ["lumiere"]})
 
+        # A module switched off for the whole theatre blocks writes, not reads.
+        self.request("PATCH", "/modules/lumiere/toggle", 200, token=admin)
+        blocked = self.request("POST", equipment_path, 403, token=technician,
+                               payload={"name": "Lyre bloquée", "kind": "fixed"})
+        self.assertEqual(blocked["error"]["code"], "MODULE_INACTIVE")
+        self.request("GET", equipment_path, 200, token=technician)
+        self.request("PATCH", "/modules/lumiere/toggle", 200, token=admin)
+
         fixture = {
             "name": "Lyre jardin",
             "kind": "moving-head",
@@ -128,6 +136,16 @@ class BusinessFlow(unittest.TestCase):
                                 payload={"equipment_id": ""})
         self.assertNotIn("equipment_id", detached)
         self.assertEqual(detached["status"], "resolved")
+
+        # A project is only deleted once its equipment and incidents are gone.
+        refused = self.request("DELETE", project_path, 409, token=admin)
+        self.assertEqual(refused["error"]["code"], "PROJECT_NOT_EMPTY")
+        self.request("DELETE", incident_detail, 204, token=admin)
+        self.request("DELETE", project_path, 409, token=admin)
+        self.request("DELETE", equipment_detail, 204, token=admin)
+        self.request("DELETE", project_path, 204, token=admin)
+        self.request("GET", project_path, 404, token=admin)
+        self.request("POST", equipment_path, 404, token=admin, payload=fixture)
 
         renewed = self.request("POST", "/auth/refresh", 200, payload={
             "refresh_token": technician_session["refresh_token"],
